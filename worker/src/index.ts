@@ -10,6 +10,12 @@ import chatStreamRoute from "./routes/chat-stream";
 import filesRoute from "./routes/files";
 import v2Route from "./routes/v2";
 import healthObservationsRoute from "./routes/health-observations";
+import {
+  googleHealthAuthenticatedRoutes,
+  googleHealthCallbackRoutes,
+  cleanupExpiredGoogleHealthOauthAttempts,
+  retryPendingGoogleHealthRevocations,
+} from "./routes/google-health-oauth";
 
 /**
  * Bite worker entry point.
@@ -28,12 +34,14 @@ const app = new Hono<AppBindings>();
 app.use(
   "*",
   cors({
-    // Reflect the request origin. Tighten to an allowlist before going to
-    // production with a public client.
-    origin: (origin) => origin ?? "*",
+    origin: (origin, c) => {
+      const allowed = new Set(
+        c.env.ALLOWED_ORIGINS.split(",").map((value: string) => value.trim()).filter(Boolean)
+      );
+      return allowed.has(origin) ? origin : "";
+    },
     allowHeaders: ["Authorization", "Content-Type"],
     allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    credentials: true,
     maxAge: 600,
   })
 );
@@ -48,6 +56,7 @@ app.get("/", (c) =>
     ok: true,
   })
 );
+app.route("/", googleHealthCallbackRoutes);
 
 // Authenticated API surface.
 const v1 = new Hono<AppBindings>();
@@ -59,6 +68,7 @@ v1.route("/", chatStreamRoute);
 v1.route("/", filesRoute);
 v1.route("/", v2Route);
 v1.route("/", healthObservationsRoute);
+v1.route("/", googleHealthAuthenticatedRoutes);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.
@@ -71,6 +81,12 @@ app.notFound((c) => c.json({ error: "not_found" }, 404));
 
 export default {
   fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: AppBindings["Bindings"], ctx: ExecutionContext) {
+    ctx.waitUntil(Promise.all([
+      cleanupExpiredGoogleHealthOauthAttempts(env),
+      retryPendingGoogleHealthRevocations(env),
+    ]).then(() => undefined));
+  },
 };
 
 // Re-export so tests and tools can import the constructed app directly.

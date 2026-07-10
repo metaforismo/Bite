@@ -5,7 +5,9 @@ import SwiftData
 @MainActor
 enum BiteModelContainer {
     static private(set) var startupErrorDescription: String?
-    static let schema = Schema([
+    /// Single source of truth for every local user-owned model. Privacy wipes
+    /// consume this same list, so adding a model cannot silently omit it.
+    static let userDataModelTypes: [any PersistentModel.Type] = [
         SDUserProfile.self,
         SDFoodEntry.self,
         SDWeightEntry.self,
@@ -31,7 +33,8 @@ enum BiteModelContainer {
         LabReport.self,
         CheckInSchedule.self,
         SDFile.self,
-    ])
+    ]
+    static let schema = Schema(userDataModelTypes)
 
     static let shared: ModelContainer = {
         try? FileManager.default.createDirectory(

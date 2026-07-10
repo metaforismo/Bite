@@ -70,6 +70,14 @@ enum WidgetSnapshotService {
         }
     }
 
+    static func clear() throws {
+        if let url = BiteWidgetSnapshot.sharedURL(),
+           FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     /// Safe to call without an App Group set — `containerURL` returns nil.
     static func currentSnapshotPath() -> URL? {
         BiteWidgetSnapshot.sharedURL()

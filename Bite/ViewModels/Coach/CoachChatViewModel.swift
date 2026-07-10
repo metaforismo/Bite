@@ -265,6 +265,10 @@ final class CoachChatViewModel {
     private static func friendlyErrorMessage(_ error: Error) -> String {
         if let apiError = error as? BiteAPIError {
             switch apiError {
+            case .configuration(let message):
+                return message
+            case .authenticationUnavailable:
+                return "Secure sign-in is unavailable in this build."
             case .transport:
                 return "Couldn't reach the coach. Check your connection and try again."
             case .unauthorized, .notAuthenticated:

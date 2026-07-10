@@ -46,6 +46,8 @@ wrangler secret put FIREBASE_PROJECT_ID
 wrangler secret put FIREBASE_CLIENT_EMAIL
 wrangler secret put FIREBASE_PRIVATE_KEY            # paste the PEM with \n escapes
 wrangler secret put FILE_ENCRYPTION_MASTER_KEY      # `openssl rand -hex 32`
+wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
+wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate `openssl rand -hex 32`
 ```
 
 For local development you can put the same names in a `.dev.vars` file (gitignored).
@@ -89,6 +91,10 @@ pnpm deploy
 - `GET  /v1/chat/threads` — list threads (50 most recent)
 - `GET  /v1/chat/threads/:id` — thread + last 100 messages
 - `POST /v1/health-observations` — idempotent source-attributed Apple/Google observation batch
+- `POST /v1/integrations/google-health/authorization-sessions` — start one-time state + PKCE consent
+- `GET  /v1/integrations/google-health` — authoritative connection and granted-scope status
+- `DELETE /v1/integrations/google-health?deleteImportedData=true` — revoke and optionally delete imports
+- `GET  /oauth/google-health/callback` — fixed public Google OAuth callback; never accepts a client redirect
 
 All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …` header.
 
@@ -96,4 +102,5 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 
 - `firebase-admin` requires `nodejs_compat`, already set in `wrangler.toml`.
 - File uploads are encrypted with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). Master key compromise rotates all users; per-user key compromise affects only that user.
+- Google OAuth credentials use a separate master key, purpose/context-bound HKDF, AES-256-GCM, one-use state, PKCE S256, and token-version compare-and-swap. See [`docs/google-health-oauth-setup.md`](../docs/google-health-oauth-setup.md).
 - The LLM router (`src/llm/router.ts`) maps `cheap`/`vision` flags to OpenRouter model ids; pass `model:` to override explicitly.

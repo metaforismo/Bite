@@ -14,6 +14,10 @@ export interface Env {
 
   // Vars (public, set in wrangler.toml [vars])
   OPENROUTER_BASE_URL: string;
+  ALLOWED_ORIGINS: string;
+  GOOGLE_HEALTH_CLIENT_ID: string;
+  GOOGLE_HEALTH_REDIRECT_URI: string;
+  GOOGLE_HEALTH_APP_CALLBACK_URL: string;
 
   // Secrets (set via `wrangler secret put`)
   OPENROUTER_API_KEY: string;
@@ -21,6 +25,8 @@ export interface Env {
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
   FILE_ENCRYPTION_MASTER_KEY: string;
+  GOOGLE_HEALTH_CLIENT_SECRET: string;
+  GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY: string;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 /**
  * Bite D1 schema.
@@ -76,6 +77,46 @@ export const healthObservations = sqliteTable("health_observations", {
     table.firebaseUid, table.metric, table.physicalStartAt
   ),
 ]);
+
+// ---------------------------------------------------------------------------
+// Google Health OAuth — one-time authorization attempts + encrypted connection
+// ---------------------------------------------------------------------------
+export const googleHealthOauthAttempts = sqliteTable("google_health_oauth_attempts", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  stateHash: text("state_hash").notNull().unique(),
+  encryptedCodeVerifier: text("encrypted_code_verifier").notNull(),
+  requestedScopesJSON: text("requested_scopes_json").notNull(),
+  status: text("status").notNull(),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "number" }).notNull(),
+  claimedAt: integer("claimed_at", { mode: "number" }),
+  completedAt: integer("completed_at", { mode: "number" }),
+  errorCode: text("error_code"),
+}, (table) => [
+  index("google_health_oauth_attempt_uid_status_idx").on(table.firebaseUid, table.status),
+  index("google_health_oauth_attempt_expiry_idx").on(table.expiresAt),
+  uniqueIndex("google_health_oauth_one_pending_per_user_idx")
+    .on(table.firebaseUid)
+    .where(sql`${table.status} = 'pending'`),
+]);
+
+export const googleHealthConnections = sqliteTable("google_health_connections", {
+  firebaseUid: text("firebase_uid").primaryKey().references(() => users.firebaseUid),
+  healthUserId: text("health_user_id").notNull().unique(),
+  encryptedAccessToken: text("encrypted_access_token").notNull(),
+  encryptedRefreshToken: text("encrypted_refresh_token").notNull(),
+  accessTokenExpiresAt: integer("access_token_expires_at", { mode: "number" }).notNull(),
+  grantedScopesJSON: text("granted_scopes_json").notNull(),
+  status: text("status").notNull(),
+  tokenVersion: integer("token_version").notNull().default(1),
+  connectedAt: integer("connected_at", { mode: "number" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  lastRefreshAt: integer("last_refresh_at", { mode: "number" }),
+  lastSyncAt: integer("last_sync_at", { mode: "number" }),
+  errorCode: text("error_code"),
+  revocationRequestedAt: integer("revocation_requested_at", { mode: "number" }),
+});
 
 // ---------------------------------------------------------------------------
 // threads
@@ -448,6 +489,8 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type HealthObservation = typeof healthObservations.$inferSelect;
 export type NewHealthObservation = typeof healthObservations.$inferInsert;
+export type GoogleHealthOauthAttempt = typeof googleHealthOauthAttempts.$inferSelect;
+export type GoogleHealthConnection = typeof googleHealthConnections.$inferSelect;
 export type Thread = typeof threads.$inferSelect;
 export type NewThread = typeof threads.$inferInsert;
 export type Message = typeof messages.$inferSelect;
@@ -486,6 +529,8 @@ export type NewJournalTag = typeof journalTags.$inferInsert;
 export const tables = {
   users,
   healthObservations,
+  googleHealthOauthAttempts,
+  googleHealthConnections,
   threads,
   messages,
   artifacts,

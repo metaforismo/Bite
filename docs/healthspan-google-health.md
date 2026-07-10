@@ -113,6 +113,11 @@ same input digest must reproduce the same output.
 
 ## Google connection sequence
 
+The OAuth connection lifecycle is implemented in the Worker and documented in
+[`google-health-oauth-setup.md`](google-health-oauth-setup.md). Live staging
+acceptance still requires a configured Google Cloud project, allowlisted real
+account, deployed HTTPS callback, and iOS Firebase authentication.
+
 1. iOS starts Google OAuth authorization-code + PKCE in the system browser.
 2. The Worker validates state and exchanges the code; the client never holds a
    Google client secret or long-lived refresh token.
@@ -148,7 +153,8 @@ review.
 - PR B: this scientific boundary plus clinical Phenotypic Age.
 - PR C: source-neutral observations and fail-closed daily reconciliation
   (implemented); local-to-worker sync remains next.
-- PR D: Google OAuth, encrypted tokens, disconnect/delete, and connection UI.
+- PR D: Google OAuth, encrypted tokens, disconnect/delete, and connection UI
+  (implemented in code; live Google staging acceptance remains a release gate).
 - PR E: backfill, webhooks, reconciliation, and data-quality UI.
 - PR F: Daily Recovery with baseline/exclusion tests.
 - PR G: silent-mode validation, then Healthspan Trend domain UI.

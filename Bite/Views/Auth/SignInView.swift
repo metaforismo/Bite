@@ -1,5 +1,6 @@
 import SwiftUI
 import AuthenticationServices
+import CryptoKit
 
 struct SignInView: View {
     let onSignedIn: (AuthSession) -> Void
@@ -41,24 +42,6 @@ struct SignInView: View {
                     .frame(height: 48)
                     .clipShape(Capsule())
 
-                    Button {
-                        // Google sign-in funnels through Firebase once GoogleService-Info.plist is present.
-                        // For dev fallback we treat it as anonymous.
-                        Task { await handleEmail() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "envelope.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("Continue with email")
-                                .font(.system(size: 15, weight: .bold))
-                        }
-                        .foregroundStyle(.biteInk)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                    }
-                    .buttonStyle(.plain)
-                    .background(Color.white, in: Capsule())
-                    .overlay(Capsule().stroke(Color.black.opacity(0.05), lineWidth: 1))
                 }
 
                 if let error {
@@ -86,23 +69,9 @@ struct SignInView: View {
         }
     }
 
-    private func handleEmail() async {
-        #if DEBUG
-        // Dev-only shortcut against the local stack. Release builds use Sign in with Apple.
-        do {
-            let session = try await AuthService.shared.signInWithEmail("dev@bite.local", password: "dev")
-            onSignedIn(session)
-        } catch {
-            self.error = error.localizedDescription
-        }
-        #else
-        self.error = "Email sign in is coming soon. Use Sign in with Apple."
-        #endif
-    }
-
     private func sha256(_ input: String) -> String {
-        // Lightweight nonce hash so Sign in with Apple can use the raw nonce for Firebase later.
-        // Kept simple to avoid CryptoKit import here; AuthService reuses the raw value when federating.
-        return input
+        SHA256.hash(data: Data(input.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 }

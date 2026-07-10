@@ -211,23 +211,30 @@ final class StorageService {
 
     // MARK: - System Actions
 
-    func clearLocalCache() {
-        let keys = [profileKey, logsKey, savedEntriesKey, weightEntriesKey]
-        for key in keys {
-            userDefaults.removeObject(forKey: key)
+    /// Erases the complete local user dataset before sign-out or account
+    /// switching. Failure is surfaced so authentication is never cleared while
+    /// sensitive data from the previous user remains accessible.
+    func eraseAllUserData() async throws {
+        for type in BiteModelContainer.userDataModelTypes {
+            try _eraseAll(type)
         }
-        do {
-            for type in [
-                SDUserProfile.self,
-                SDFoodEntry.self,
-                SDWeightEntry.self,
-                SDSavedFoodEntry.self,
-            ] as [any PersistentModel.Type] {
-                try _eraseAll(type)
+        try ctx.save()
+        try PhotoStorageService.shared.deleteAllPhotos()
+        try WidgetSnapshotService.clear()
+        NotificationService.shared.clearAllLocalNotifications()
+        await WorkoutLiveActivityController.shared.endAndWait()
+
+        let exportURL = FileManager.default.temporaryDirectory.appendingPathComponent("bite_export.json")
+        if FileManager.default.fileExists(atPath: exportURL.path) {
+            try FileManager.default.removeItem(at: exportURL)
+        }
+
+        if let bundleID = Bundle.main.bundleIdentifier {
+            userDefaults.removePersistentDomain(forName: bundleID)
+        } else {
+            for key in [profileKey, logsKey, savedEntriesKey, weightEntriesKey, migrationDoneKey] {
+                userDefaults.removeObject(forKey: key)
             }
-            try ctx.save()
-        } catch {
-            assertionFailure("clearLocalCache failed: \(error)")
         }
     }
 

@@ -1,0 +1,186 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class GoogleHealthConnectionModel {
+    enum Phase: Equatable {
+        case idle
+        case loading
+        case disconnected
+        case authorizing
+        case connected(GoogleHealthConnectionDTO)
+        case reauthorizationRequired(GoogleHealthConnectionDTO)
+        case disconnecting
+        case revocationPending(GoogleHealthConnectionDTO?)
+        case failed(String)
+    }
+
+    private(set) var phase: Phase = .idle
+
+    private let client: GoogleHealthConnectionClient
+    private let authorizer: any GoogleHealthAuthorizing
+    private var requestGeneration = 0
+
+    init(
+        client: GoogleHealthConnectionClient,
+        authorizer: any GoogleHealthAuthorizing
+    ) {
+        self.client = client
+        self.authorizer = authorizer
+    }
+
+    static func live() -> GoogleHealthConnectionModel {
+        GoogleHealthConnectionModel(
+            client: .live(api: BiteAPIClient(auth: AuthService.shared)),
+            authorizer: GoogleHealthWebAuthorizer()
+        )
+    }
+
+    var isBusy: Bool {
+        switch phase {
+        case .loading, .authorizing, .disconnecting:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func load() async {
+        let generation = nextGeneration()
+        let failureFallback = stablePhaseForCancellation
+        phase = .loading
+        await fetchAuthoritativeStatus(generation: generation, failureFallback: failureFallback)
+    }
+
+    func connect() async {
+        guard !isBusy else { return }
+        let generation = nextGeneration()
+        let cancellationPhase = stablePhaseForCancellation
+        phase = .authorizing
+
+        do {
+            let authorization = try await client.createAuthorizationSession()
+            guard authorization.expirationDate > Date() else {
+                throw GoogleHealthAuthorizationError.expiredAuthorizationSession
+            }
+            _ = try await authorizer.authorize(
+                at: authorization.authorizationURL,
+                expectedAttemptID: authorization.attemptID,
+                expiresAt: authorization.expirationDate
+            )
+            // The custom callback is only a one-time wake-up signal. Connection
+            // truth and granted scopes always come from the authenticated API.
+            await fetchAuthoritativeStatus(generation: generation, failureFallback: cancellationPhase)
+        } catch is CancellationError {
+            guard generation == requestGeneration else { return }
+            phase = cancellationPhase
+        } catch GoogleHealthAuthorizationError.cancelled {
+            guard generation == requestGeneration else { return }
+            phase = cancellationPhase
+        } catch {
+            // A browser callback can be malformed or race a backend completion.
+            // Reconcile once with the server before showing an error, but never
+            // infer connection from the callback outcome itself.
+            do {
+                let status = try await client.fetchStatus()
+                guard generation == requestGeneration else { return }
+                if status.status == .disconnected {
+                    phase = .failed(Self.userFacingMessage(for: error))
+                } else {
+                    apply(status)
+                }
+            } catch {
+                guard generation == requestGeneration else { return }
+                phase = .failed(Self.userFacingMessage(for: error))
+            }
+        }
+    }
+
+    func disconnectAndDeleteImportedData() async {
+        guard !isBusy else { return }
+        let generation = nextGeneration()
+        phase = .disconnecting
+        do {
+            let response = try await client.disconnect(true)
+            guard generation == requestGeneration else { return }
+            switch response.status {
+            case .disconnected:
+                guard response.deletedImportedData, response.googleRevocationConfirmed else {
+                    phase = .failed("Google Health disconnected, but Bite could not confirm revocation and deletion of imported data. Refresh to verify the final state.")
+                    return
+                }
+                phase = .disconnected
+            case .revocationPending:
+                let status = try? await client.fetchStatus()
+                guard generation == requestGeneration else { return }
+                phase = .revocationPending(status)
+            case .connected, .reauthorizationRequired, .unknown:
+                phase = .failed("Google Health returned an unexpected disconnect status. Refresh and try again.")
+            }
+        } catch {
+            guard generation == requestGeneration else { return }
+            phase = .failed(Self.userFacingMessage(for: error))
+        }
+    }
+
+    private func fetchAuthoritativeStatus(generation: Int, failureFallback: Phase) async {
+        do {
+            let status = try await client.fetchStatus()
+            guard generation == requestGeneration else { return }
+            apply(status)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == requestGeneration else { return }
+            switch failureFallback {
+            case .connected, .reauthorizationRequired, .revocationPending:
+                phase = failureFallback
+            default:
+                phase = .failed(Self.userFacingMessage(for: error))
+            }
+        }
+    }
+
+    private func apply(_ status: GoogleHealthConnectionDTO) {
+        switch status.status {
+        case .disconnected:
+            phase = .disconnected
+        case .connected:
+            // Treat partial consent as actionable even if an older backend
+            // reports the broad connection as active.
+            phase = status.missingScopes.isEmpty
+                ? .connected(status)
+                : .reauthorizationRequired(status)
+        case .reauthorizationRequired:
+            phase = .reauthorizationRequired(status)
+        case .revocationPending:
+            phase = .revocationPending(status)
+        case .unknown:
+            phase = .failed("Bite received an unsupported Google Health connection state. Update the app and try again.")
+        }
+    }
+
+    private func nextGeneration() -> Int {
+        requestGeneration += 1
+        return requestGeneration
+    }
+
+    private var stablePhaseForCancellation: Phase {
+        switch phase {
+        case .connected, .reauthorizationRequired, .revocationPending, .disconnected:
+            return phase
+        default:
+            return .disconnected
+        }
+    }
+
+    private static func userFacingMessage(for error: Error) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription,
+           !description.isEmpty {
+            return description
+        }
+        return "Bite couldn't update the Google Health connection. Check your connection and try again."
+    }
+}

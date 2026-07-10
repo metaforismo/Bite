@@ -77,9 +77,15 @@ wrangler secret put FIREBASE_PROJECT_ID
 wrangler secret put FIREBASE_CLIENT_EMAIL
 wrangler secret put FIREBASE_PRIVATE_KEY              # paste the multi-line PEM
 wrangler secret put FILE_ENCRYPTION_MASTER_KEY        # 32-byte hex
+wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
+wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate 32-byte hex
 pnpm db:migrate:remote
 pnpm deploy
 ```
+
+Google Health also requires a Web application OAuth client, exact production
+HTTPS callback, and the non-secret `GOOGLE_HEALTH_*` variables documented in
+[`docs/google-health-oauth-setup.md`](docs/google-health-oauth-setup.md).
 
 For local dev:
 
@@ -90,9 +96,11 @@ pnpm dev   # starts on :8787 — matches the iOS Info.plist default
 ## 5. Firebase iOS SDK
 
 In Xcode: **File → Add Package Dependencies…** →
-`https://github.com/firebase/firebase-ios-sdk`. Check `FirebaseAuth` and
-`FirebaseAppCheck`. Drop your `GoogleService-Info.plist` into the `Bite/`
-group (keep it out of the widget extension target).
+`https://github.com/firebase/firebase-ios-sdk`. `FirebaseAuth` is already
+linked and pinned by `Package.resolved`. Drop your environment's
+`GoogleService-Info.plist` into the `Bite/` group (keep it out of the widget
+extension target and out of source control).
 
-The `#if canImport(FirebaseAuth)` paths in
-`Bite/Services/Coach/AuthService.swift` activate automatically.
+Provision the App ID and signing profile with **Sign in with Apple**. Bite
+fails closed when Firebase configuration is missing; there is no unsigned
+development login fallback.

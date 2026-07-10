@@ -60,7 +60,8 @@ npm install
 npx wrangler dev
 ```
 
-Tests: `npm run test` (Vitest, 18 tests covering routing, auth and the chat contract).
+Tests: `npm run test` (Vitest in the Workers runtime, covering routing, auth,
+OAuth races, encryption, migrations and the chat contract).
 
 ## Conventions
 

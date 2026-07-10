@@ -28,6 +28,9 @@ export default defineConfig({
           // 32 zero bytes hex-encoded (64 chars).
           FILE_ENCRYPTION_MASTER_KEY:
             "0000000000000000000000000000000000000000000000000000000000000000",
+          GOOGLE_HEALTH_CLIENT_SECRET: "test-google-health-client-secret",
+          GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY:
+            "1111111111111111111111111111111111111111111111111111111111111111",
         },
       },
     }),

@@ -3,13 +3,25 @@
 <plist version="1.0">
 <dict>
 	<!--
-		BITE_API_BASE_URL — overrideable via xcconfig per scheme. Leaving the
-		empty string here makes BiteAPIConfig fall back to http://localhost:8787
-		(local Wrangler dev). For TestFlight/Release set this to your deployed
-		Worker URL e.g. https://bite-worker.<account>.workers.dev
+		BITE_API_BASE_URL — supplied by the target build setting. Debug defaults
+		to local Wrangler. Release intentionally has no default and fails closed
+		until CI or an xcconfig supplies the deployed HTTPS Worker URL.
 	-->
 	<key>BITE_API_BASE_URL</key>
-	<string>http://localhost:8787</string>
+	<string>$(BITE_API_BASE_URL)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.giannicolafrancesco.bite.google-health-oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.giannicolafrancesco.bite.oauth</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundleAlternateIcons</key>

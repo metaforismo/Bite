@@ -52,4 +52,11 @@ final class PhotoStorageService {
         let fileURL = photosDirectory.appendingPathComponent(filename)
         try? FileManager.default.removeItem(at: fileURL)
     }
+
+    func deleteAllPhotos() throws {
+        if FileManager.default.fileExists(atPath: photosDirectory.path) {
+            try FileManager.default.removeItem(at: photosDirectory)
+        }
+        try FileManager.default.createDirectory(at: photosDirectory, withIntermediateDirectories: true)
+    }
 }

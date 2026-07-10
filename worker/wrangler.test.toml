@@ -19,3 +19,7 @@ bucket_name = "bite-files-test"
 
 [vars]
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+ALLOWED_ORIGINS = "https://app.bite.test"
+GOOGLE_HEALTH_CLIENT_ID = "test-google-health-client.apps.googleusercontent.com"
+GOOGLE_HEALTH_REDIRECT_URI = "https://bite.test/oauth/google-health/callback"
+GOOGLE_HEALTH_APP_CALLBACK_URL = "com.giannicolafrancesco.bite.oauth://google-health"

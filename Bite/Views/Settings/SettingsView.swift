@@ -6,6 +6,9 @@ struct SettingsView: View {
     @State private var vm: SettingsViewModel?
     @State private var showExportShare = false
     @State private var exportData: Data?
+    @State private var showEraseConfirmation = false
+    @State private var showSignOutConfirmation = false
+    @State private var destructiveActionError: String?
 
     private let appVersion: String = {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -38,6 +41,36 @@ struct SettingsView: View {
             } else {
                 vm?.draftProfile = userProfile
             }
+        }
+        .confirmationDialog(
+            "Erase all local Bite data?",
+            isPresented: $showEraseConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Erase local data", role: .destructive) {
+                Task { await eraseLocalDataAndResetProfile() }
+            }
+        } message: {
+            Text("This permanently removes local nutrition, journal, health, lab, coach, workout, photo, and onboarding data from this device.")
+        }
+        .confirmationDialog(
+            "Sign out and erase local data?",
+            isPresented: $showSignOutConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Sign out and erase", role: .destructive) {
+                Task { await signOutAndEraseLocalData() }
+            }
+        } message: {
+            Text("Bite clears this device before another account can sign in. Data already stored in your cloud account is not deleted.")
+        }
+        .alert("Action couldn't be completed", isPresented: Binding(
+            get: { destructiveActionError != nil },
+            set: { if !$0 { destructiveActionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(destructiveActionError ?? "Please try again.")
         }
     }
 
@@ -207,19 +240,17 @@ struct SettingsView: View {
                 Text("Preferences")
             }
 
-            // 7. Apple Health
+            // 7. Health data sources
             Section {
-                Toggle("Enable Apple Health", isOn: Bindable(vm).draftProfile.healthEnabled)
-
-                if vm.draftProfile.healthEnabled {
-                    NavigationLink {
-                        AppleHealthSettingsView(vm: vm)
-                    } label: {
-                        Label("Health settings", systemImage: "heart.text.clipboard")
-                    }
+                NavigationLink {
+                    HealthDataSourcesView(vm: vm)
+                } label: {
+                    Label("Manage health sources", systemImage: "heart.text.clipboard")
                 }
             } header: {
-                Text("Apple Health")
+                Text("Health Data")
+            } footer: {
+                Text("Connect Apple Health and Google Health sources, including Fitbit data.")
             }
 
             // 8. Device Settings
@@ -289,15 +320,15 @@ struct SettingsView: View {
                 }
 
                 Button(role: .destructive) {
-                    vm.clearLocalCache()
+                    showEraseConfirmation = true
                 } label: {
-                    Label("Clear local cache", systemImage: "trash")
+                    Label("Erase all local data", systemImage: "trash")
                 }
 
                 Button(role: .destructive) {
-                    vm.deleteAccount()
+                    showSignOutConfirmation = true
                 } label: {
-                    Label("Delete account", systemImage: "person.crop.circle.badge.minus")
+                    Label("Sign out and erase local data", systemImage: "rectangle.portrait.and.arrow.right")
                 }
             } header: {
                 Text("Data")
@@ -353,6 +384,34 @@ struct SettingsView: View {
         .background(.ultraThinMaterial, in: .capsule)
         .transition(.move(edge: .top).combined(with: .opacity))
         .padding(.top, 8)
+    }
+
+    private func eraseLocalDataAndResetProfile() async {
+        guard let vm else {
+            destructiveActionError = "Settings are still loading. Please try again."
+            return
+        }
+        do {
+            try await vm.eraseAllLocalData()
+            userProfile = .default
+            vm.draftProfile = .default
+        } catch {
+            destructiveActionError = error.localizedDescription
+        }
+    }
+
+    private func signOutAndEraseLocalData() async {
+        guard let vm else {
+            destructiveActionError = "Settings are still loading. Please try again."
+            return
+        }
+        do {
+            try await vm.eraseAllLocalData()
+            userProfile = .default
+            try AuthService.shared.signOut()
+        } catch {
+            destructiveActionError = error.localizedDescription
+        }
     }
 }
 

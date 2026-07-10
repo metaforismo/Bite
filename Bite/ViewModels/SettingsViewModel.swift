@@ -61,16 +61,12 @@ final class SettingsViewModel {
         weightEntries = storage.loadWeightEntries()
     }
 
-    func clearLocalCache() {
-        storage.clearLocalCache()
+    func eraseAllLocalData() async throws {
+        try await storage.eraseAllUserData()
     }
 
     func exportData() -> Data {
         storage.exportAllData()
-    }
-
-    func deleteAccount() {
-        storage.clearLocalCache()
     }
 
     func removeSavedEntry(_ entry: FoodEntry) {

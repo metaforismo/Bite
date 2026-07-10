@@ -9,6 +9,7 @@ struct BiteApp: App {
     @State private var showV2Welcome = false
     @State private var showV2MiniOnboarding = false
     @State private var pendingDeepLink: BiteDeepLink?
+    @State private var authSession: AuthSession?
 
     private let v2OnboardingMarkerKey = "bite_v2_onboarding_seen"
 
@@ -30,6 +31,11 @@ struct BiteApp: App {
                         withAnimation(.easeInOut(duration: 0.5)) {
                             userProfile = completedProfile
                         }
+                    }
+                    .transition(.opacity)
+                } else if authSession == nil {
+                    SignInView { session in
+                        authSession = session
                     }
                     .transition(.opacity)
                 } else {
@@ -60,10 +66,14 @@ struct BiteApp: App {
             .background(Color.biteBackground)
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.4), value: userProfile.hasCompletedOnboarding)
+            .animation(.easeInOut(duration: 0.25), value: authSession != nil)
             .onOpenURL { url in
                 if let link = BiteDeepLink(url: url) {
                     pendingDeepLink = link
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .biteAuthSessionDidChange)) { _ in
+                authSession = AuthService.shared.session
             }
             .onChange(of: DeepLinkBox.shared.pending, initial: true) { _, link in
                 if let link {
@@ -73,6 +83,7 @@ struct BiteApp: App {
             }
             .task {
                 let loaded = StorageService.shared.loadProfile()
+                authSession = AuthService.shared.session
                 withAnimation(.easeOut(duration: 0.3)) {
                     userProfile = loaded
                     isLoading = false
