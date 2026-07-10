@@ -78,6 +78,8 @@ export interface ToolContext {
   llm: LLMRouter;
   /** Health snapshot supplied by the iOS client, if any. */
   healthSnapshot?: HealthSnapshot;
+  /** Calendar date supplied by the authenticated client, YYYY-MM-DD. */
+  clientLocalDate?: string;
   /** Side-effect channel — only populated during a streaming chat turn. */
   emit: ToolEmitter;
 }

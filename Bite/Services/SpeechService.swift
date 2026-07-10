@@ -18,15 +18,19 @@ final class SpeechService {
     }
 
     func requestAuthorization() async -> Bool {
-        await withCheckedContinuation { continuation in
+        let speechAllowed = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status == .authorized)
             }
         }
+        guard speechAllowed else { return false }
+        return await AVAudioApplication.requestRecordPermission()
     }
 
     func startRecording(onResult: @escaping (String) -> Void) throws {
-        guard let speechRecognizer, speechRecognizer.isAvailable else { return }
+        guard let speechRecognizer, speechRecognizer.isAvailable else {
+            throw CocoaError(.featureUnsupported)
+        }
 
         recognitionTask?.cancel()
         recognitionTask = nil

@@ -7,16 +7,16 @@ struct JournalTagsIntroView: View {
         OnboardingScaffold(
             iconImageName: "Charts",
             iconColor: .biteOrange,
-            title: "See what's driving you",
-            subtitle: "Bite can compare habits like late meals, alcohol, and stress with your own health trends after enough real observations are available.",
+            title: "Add context to your journal",
+            subtitle: "Tags organize late meals, alcohol, stress, and activity. Bite will not claim health impact until paired observations are available.",
             secondaryActionTitle: "Skip",
             secondaryAction: onContinue
         ) {
             VStack(spacing: 10) {
-                tagRow(emoji: "🌙", label: "Late meal", detail: "Compare with sleep")
-                tagRow(emoji: "🥗", label: "Meal quality", detail: "Compare with energy")
-                tagRow(emoji: "🍷", label: "Alcohol", detail: "Compare with recovery")
-                tagRow(emoji: "🚶‍♂️", label: "Daily activity", detail: "Compare over time")
+                tagRow(emoji: "🌙", label: "Late meal", detail: "Timing tag")
+                tagRow(emoji: "🥗", label: "Meal quality", detail: "Nutrition tag")
+                tagRow(emoji: "🍷", label: "Alcohol", detail: "Lifestyle tag")
+                tagRow(emoji: "🚶‍♂️", label: "Daily activity", detail: "Activity tag")
             }
         } primaryAction: { onContinue() }
     }

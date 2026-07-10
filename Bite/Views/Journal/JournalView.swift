@@ -86,18 +86,9 @@ struct JournalView: View {
                     .foregroundStyle(.biteInkMuted)
             }
             Spacer()
-            Button {
-                router.openChat(prefill: "Analyze my journal contributors for patterns and correlations.")
-            } label: {
-                Label("Insights", systemImage: "sparkles")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(.biteInk)
-                    .padding(.horizontal, 11)
-                    .frame(height: 34)
-                    .background(Color.white, in: Capsule())
-                    .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 1))
-            }
-            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.96))
+            Label("Evidence building", systemImage: "chart.xyaxis.line")
+                .font(.system(size: 12, weight: .heavy))
+                .foregroundStyle(.biteInkMuted)
         }
         .padding(.horizontal, 20)
     }
@@ -208,17 +199,6 @@ struct JournalView: View {
             }
             .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.97))
 
-            Button {
-                router.openChat(prefill: "What patterns do you see in my recent journal entries?")
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.biteInk)
-                    .frame(width: 46, height: 46)
-                    .background(Color.white, in: Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 1))
-            }
-            .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
         }
         .padding(.horizontal, 20)
     }
@@ -235,32 +215,21 @@ struct JournalView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("CONTRIBUTOR IMPACT")
+                    Text("DAILY CONTRIBUTORS")
                         .font(.system(size: 10, weight: .heavy))
                         .tracking(0.6)
                         .foregroundStyle(.biteInkFaint)
-                    Text("What may move recovery")
+                    Text("What you logged today")
                         .font(.system(size: 16, weight: .heavy))
                         .foregroundStyle(.biteInk)
                 }
-                Spacer()
-                Button {
-                    router.openChat(prefill: "Correlate my journal contributors with recovery, sleep, digestion, and training.")
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.biteInk)
-                        .frame(width: 34, height: 34)
-                        .background(Color.black.opacity(0.05), in: Circle())
-                }
-                .buttonStyle(.plain)
             }
 
             VStack(spacing: 10) {
                 JournalInsightRow(
                     title: "Fuel consistency",
                     subtitle: foodCount == 0 ? "No meals logged" : "\(foodCount) logged meal\(foodCount == 1 ? "" : "s")",
-                    value: foodCount == 0 ? 0.12 : min(1, Double(foodCount) / 4.0),
+                    value: foodCount == 0 ? 0 : min(1, Double(foodCount) / 4.0),
                     tint: .biteRed
                 )
                 JournalInsightRow(
@@ -276,7 +245,7 @@ struct JournalView: View {
                     tint: stimulantLoad > 0.65 ? .biteWarning : .biteCarbs
                 )
                 JournalInsightRow(
-                    title: "Recovery friction",
+                    title: "Logged signals",
                     subtitle: "\(symptoms) symptom/stress · \(alcohol) alcohol",
                     value: min(1, Double(symptoms + alcohol) / 4.0),
                     tint: symptoms + alcohol == 0 ? .biteRingRecovery : .biteRed

@@ -21,7 +21,7 @@ struct UpNextCard: View {
                 .padding(.leading, 4)
             VStack(spacing: 8) {
                 if items.isEmpty {
-                    Text("No upcoming check-ins. Ask Bite to schedule one.")
+                    Text("No upcoming items. Recurring Coach check-ins are not enabled yet.")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.biteInkFaint)
                         .frame(maxWidth: .infinity, alignment: .leading)

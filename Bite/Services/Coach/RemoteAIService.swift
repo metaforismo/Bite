@@ -5,6 +5,7 @@ struct ChatRequest: Encodable {
     let text: String
     let healthSnapshot: HealthSnapshot
     let attachments: [ChatAttachmentRef]
+    let clientLocalDate: String
 }
 
 struct ChatAttachmentRef: Encodable, Sendable {
@@ -41,8 +42,7 @@ struct ThreadDTO: Decodable, Sendable {
     }
 }
 
-/// Production AIService impl that hits the Cloudflare Worker. Replaces `MockAIService`
-/// in production builds — `MockAIService` remains only for SwiftUI #Preview.
+/// Production Coach service backed by the authenticated Cloudflare Worker.
 @MainActor
 final class RemoteAIService {
     let api: BiteAPIClient
@@ -132,7 +132,12 @@ final class RemoteAIService {
         attachments: [ChatAttachmentRef] = [],
         snapshot: HealthSnapshot
     ) -> AsyncThrowingStream<CoachStreamEvent, Error> {
-        let request = ChatRequest(text: text, healthSnapshot: snapshot, attachments: attachments)
+        let request = ChatRequest(
+            text: text,
+            healthSnapshot: snapshot,
+            attachments: attachments,
+            clientLocalDate: Self.localCalendarDate()
+        )
         let path = "/v1/chat/threads/\(threadId.uuidString.lowercased())/messages"
         let raw = api.sseStream(path: path, body: request)
 
@@ -152,5 +157,17 @@ final class RemoteAIService {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    private static func localCalendarDate(_ date: Date = .now) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            components.year ?? 1970,
+            components.month ?? 1,
+            components.day ?? 1
+        )
     }
 }

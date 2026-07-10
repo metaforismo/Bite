@@ -20,7 +20,6 @@ import { correctFoodEntryTool } from "./correctFoodEntry";
 import { searchMemoriesTool } from "./searchMemories";
 import { addMemoryTool } from "./addMemory";
 import { removeMemoryTool } from "./removeMemory";
-import { scheduleCheckInTool } from "./scheduleCheckIn";
 import { analyzeImpactTool } from "./analyzeImpact";
 import { predictTool } from "./predict";
 import { proposeWorkoutTool } from "./proposeWorkout";
@@ -37,7 +36,6 @@ import { getCycleInsightTool } from "./getCycleInsight";
 import { completeWorkoutTool } from "./completeWorkout";
 import { computeBiologicalAgeTool } from "./computeBiologicalAge";
 import { classifyJournalEntryTool } from "./classifyJournalEntry";
-import { analyzeImpactByTagTool } from "./analyzeImpactByTag";
 import { addWeightEntryTool } from "./addWeightEntry";
 import { researchScienceTool } from "./researchScience";
 
@@ -53,7 +51,6 @@ export const ALL_TOOLS: ToolDefinition<any, any>[] = [
   searchMemoriesTool,
   addMemoryTool,
   removeMemoryTool,
-  scheduleCheckInTool,
   analyzeImpactTool,
   predictTool,
   proposeWorkoutTool,
@@ -71,7 +68,6 @@ export const ALL_TOOLS: ToolDefinition<any, any>[] = [
   completeWorkoutTool,
   computeBiologicalAgeTool,
   classifyJournalEntryTool,
-  analyzeImpactByTagTool,
   addWeightEntryTool,
   researchScienceTool,
 ];

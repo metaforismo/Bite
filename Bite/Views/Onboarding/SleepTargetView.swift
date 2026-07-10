@@ -9,7 +9,7 @@ struct SleepTargetView: View {
             iconImageName: "Sleep",
             iconColor: .biteRingSleep,
             title: "Set your sleep targets",
-            subtitle: "Bite uses these to time your Smart Alarm and to score your recovery."
+            subtitle: "Bite uses this as your sleep-duration target. It does not infer recovery from duration alone."
         ) {
             VStack(spacing: 18) {
                 wakeTimeCard

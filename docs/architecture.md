@@ -42,8 +42,8 @@ After every assistant turn, `worker/src/llm/memory.ts` runs a cheap pass that pr
 
 ## Proactive pieces
 
-* **Scheduled check ins** (`worker/src/tools/scheduleCheckIn.ts`): the agent can schedule a recurring question. The worker stores the cadence and returns an alarm payload that the iOS client registers with AlarmKit, so the nudge fires locally even offline.
-* **Impact analysis** (`analyzeImpact`, `analyzeImpactByTag`): correlates journal tags with HealthKit sleep and recovery metrics, so coach claims like "alcohol is hurting your deep sleep" are backed by the user's own data.
+* **Check ins**: recurring agent-scheduled check-ins are intentionally disabled until the Worker result is durably mirrored into a local notification schedule with edit and cancellation support.
+* **Nutrition analysis** (`addFoodEntry`, `analyzeImpact`, `predict`): meal photos use OpenAI-compatible multimodal image parts after authenticated decryption; contradictory macro energy is rejected and the client civil date owns diary assignment. Summaries and projections use fields that exist in the food log. Projections require at least seven logged days, omit missing days, and expose raw R² fit quality. Journal-to-sleep/recovery impact remains unavailable until paired canonical health outcomes exist.
 * **Clinical Phenotypic Age** (`computeBiologicalAge`): the published Levine 2018 clinical equation, computed only from a dated, complete nine-biomarker panel plus date of birth. It returns `insufficient_data` instead of substituting wearable or lifestyle signals.
 
 ## Lab report pipeline

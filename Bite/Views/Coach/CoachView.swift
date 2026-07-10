@@ -18,6 +18,8 @@ struct CoachView: View {
     @State private var inputFocused: Bool = false
     @State private var composerInputHeight: CGFloat = 22
     @State private var selectedAgentMode: AgentMode = .auto
+    @State private var speech = SpeechService()
+    @State private var speechError: String?
 
     private var orbState: OrbState {
         guard let chat else { return .idle }
@@ -94,6 +96,7 @@ struct CoachView: View {
                 focusComposerAfterOpen()
             } else {
                 inputFocused = false
+                speech.stopRecording()
             }
         }
         .onChange(of: router.prefilledChatPrompt) { _, value in
@@ -103,10 +106,27 @@ struct CoachView: View {
             if let value, !value.isEmpty {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(120))
-                    chat?.send(value)
+                    chat?.send(value, attachments: router.autoSendChatAttachments)
                     router.autoSendChatMessage = nil
+                    router.autoSendChatAttachments = []
                 }
             }
+        }
+        .alert(
+            "Dictation unavailable",
+            isPresented: Binding(
+                get: { speechError != nil },
+                set: { if !$0 { speechError = nil } }
+            )
+        ) {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(speechError ?? "Check microphone and speech-recognition access in Settings.")
         }
     }
 
@@ -328,15 +348,15 @@ struct CoachView: View {
     /// Static list of starter prompts shown as cards on the Coach idle
     /// screen. Tapping a card pre-fills the composer; the user can edit
     /// before sending. Order is intentional: the two highest-value
-    /// actions ("Predictive modeling" and "Log food") sit at indices 0
+    /// actions ("Nutrition trend" and "Log food") sit at indices 0
     /// and 1 so they're visible at rest on a standard iPhone width.
     private static let quickActionItems: [QuickActionItem] = [
         QuickActionItem(
             icon: "chart.line.uptrend.xyaxis",
             color: .biteRingRecovery,
-            title: "Predictive modeling",
-            subtitle: "Forecast your metrics",
-            prefill: "Forecast my metrics for the next 7 days"
+            title: "Nutrition trend",
+            subtitle: "Project a logged macro",
+            prefill: "Project my logged protein trend for the next 7 days"
         ),
         QuickActionItem(
             icon: "fork.knife",
@@ -410,13 +430,14 @@ struct CoachView: View {
                     .padding(.vertical, 7)
                     .frame(minHeight: 36)
 
-                Button {} label: {
-                    Image(systemName: "mic")
+                Button(action: toggleSpeech) {
+                    Image(systemName: speech.isRecording ? "mic.fill" : "mic")
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(.biteInkMuted)
+                        .foregroundStyle(speech.isRecording ? .biteRed : .biteInkMuted)
                         .frame(width: 30, height: 36)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(speech.isRecording ? "Stop dictation" : "Start dictation")
 
                 if chat?.isStreaming == true {
                     Button(action: { chat?.cancelStream() }) {
@@ -465,7 +486,6 @@ struct CoachView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 20)
         .animation(BiteMotion.chatMorph, value: expanded)
-        .animation(BiteMotion.chatMorph, value: composerInputHeight)
     }
 
     private var composerTextInput: some View {
@@ -529,14 +549,34 @@ struct CoachView: View {
 
     private func focusComposerAfterOpen() {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(420))
+            await Task.yield()
             inputFocused = true
+        }
+    }
+
+    private func toggleSpeech() {
+        if speech.isRecording {
+            speech.stopRecording()
+            return
+        }
+        Task { @MainActor in
+            guard await speech.requestAuthorization() else {
+                speechError = "Allow microphone and speech recognition access in Settings to use dictation."
+                return
+            }
+            do {
+                try speech.startRecording { text in input = text }
+            } catch {
+                speech.stopRecording()
+                speechError = error.localizedDescription
+            }
         }
     }
 
     private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let chat else { return }
+        speech.stopRecording()
         input = ""
         composerInputHeight = 22
         chat.send(text, contextHint: selectedAgentMode.contextHint)

@@ -28,7 +28,7 @@
  */
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { activityStatus, users } from "../db/schema";
 import {
@@ -54,6 +54,10 @@ export const ChatBody = z
   .object({
     text: z.string().min(1).max(20_000),
     healthSnapshot: z.record(z.unknown()).optional(),
+    // Optional at the transport boundary so already-installed clients can
+    // continue using non-date-dependent Coach features after deployment.
+    // Date-dependent tools fail closed when it is absent.
+    clientLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     attachments: z
       .array(
         z.object({
@@ -105,7 +109,7 @@ router.post("/chat/threads/:id/messages", async (c) => {
   const priorRows = await db
     .select()
     .from(messages)
-    .where(eq(messages.threadId, threadId))
+    .where(and(eq(messages.threadId, threadId), ne(messages.id, userMessageId)))
     .orderBy(desc(messages.createdAt))
     .limit(20);
   const prior: ChatMessage[] = priorRows
@@ -117,15 +121,14 @@ router.post("/chat/threads/:id/messages", async (c) => {
   // can read them (add_lab_report takes the fileId). The DB row stays clean —
   // the note is appended only to the outbound copy of the user turn.
   const attachments = body.data.attachments ?? [];
-  if (attachments.length > 0 && prior.length > 0) {
-    const last = prior[prior.length - 1];
-    if (last && last.role === "user") {
-      const list = attachments
-        .map((a) => `- fileId: ${a.fileId} (${a.kind})`)
-        .join("\n");
-      last.content += `\n\n[The user attached ${attachments.length === 1 ? "a file" : "files"} to this message:\n${list}\nUse the add_lab_report tool with the fileId to read lab documents or photos of medical reports.]`;
-    }
+  let currentUserContent = body.data.text;
+  if (attachments.length > 0) {
+    const list = attachments
+      .map((a) => `- fileId: ${a.fileId} (${a.kind})`)
+      .join("\n");
+    currentUserContent += `\n\n[The user attached ${attachments.length === 1 ? "a file" : "files"} to this message:\n${list}\nFor an explicitly described meal photo, use addFoodEntry with photoFileId. For an explicitly described clinical lab document, use add_lab_report. Never treat a generic image as a lab or meal without the user's context.]`;
   }
+  const currentUserTurn: ChatMessage = { role: "user", content: currentUserContent };
 
   // Profile preamble (synced by iOS via PATCH /v1/users/me).
   const userRow = (
@@ -162,6 +165,7 @@ router.post("/chat/threads/:id/messages", async (c) => {
 
   const systemContent = [
     BITE_SYSTEM_PROMPT,
+    clientDatePreamble(body.data.clientLocalDate),
     profilePreamble(userRow?.profileJSON),
     statusPreamble,
     memoriesPreamble(memorySnippets),
@@ -172,6 +176,7 @@ router.post("/chat/threads/:id/messages", async (c) => {
   const conversation: ChatMessage[] = [
     { role: "system", content: systemContent },
     ...prior,
+    currentUserTurn,
   ];
 
   const tools = registry.toOpenAITools();
@@ -187,11 +192,19 @@ router.post("/chat/threads/:id/messages", async (c) => {
     conversation,
     tools,
     healthSnapshot: body.data.healthSnapshot as HealthSnapshot | undefined,
+    clientLocalDate: body.data.clientLocalDate,
     memorySnippets,
     signal: c.req.raw.signal,
   });
   return sseResponse(stream);
 });
+
+/** Give the model an authoritative basis for relative dates such as
+ * "yesterday" without inventing a server-timezone date. */
+export function clientDatePreamble(clientLocalDate?: string): string {
+  if (!clientLocalDate) return "";
+  return `CLIENT CIVIL DATE\nThe user's current Gregorian local date is ${clientLocalDate}. For every addFoodEntry call, pass the exact Gregorian YYYY-MM-DD date when the meal was eaten. Resolve relative dates such as "yesterday" from this date; never omit or guess the meal date.`;
+}
 
 interface RunArgs {
   db: ReturnType<typeof drizzle>;
@@ -204,6 +217,7 @@ interface RunArgs {
   conversation: ChatMessage[];
   tools: ReturnType<ReturnType<typeof buildRegistry>["toOpenAITools"]>;
   healthSnapshot?: HealthSnapshot;
+  clientLocalDate?: string;
   memorySnippets: string[];
   signal?: AbortSignal;
 }
@@ -234,10 +248,11 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
     registry,
     uid,
     threadId,
-    userMessageId: _userMessageId,
+    userMessageId,
     conversation,
     tools,
     healthSnapshot,
+    clientLocalDate,
     memorySnippets,
     signal,
   } = args;
@@ -321,10 +336,12 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
       const dispatch = await registry.dispatch(call.function.name, call.function.arguments, {
         uid,
         threadId,
+        messageId: userMessageId,
         db,
         env,
         llm,
         healthSnapshot,
+        clientLocalDate,
         emit: {
           artifact: (a) => dispatchEmissions.artifact.push(a),
           thinking: (s) => dispatchEmissions.thinking.push(s),
@@ -467,10 +484,8 @@ export function friendlyToolLabel(name: string): string {
     case "searchMemories": return "Searching memories";
     case "addMemory": return "Saving a memory";
     case "removeMemory": return "Removing a memory";
-    case "scheduleCheckIn": return "Scheduling a check-in";
     case "analyzeImpact": return "Analyzing impact";
-    case "analyzeImpactByTag": return "Analyzing habit impact";
-    case "predict": return "Forecasting metrics";
+    case "predict": return "Projecting the logged trend";
     case "computeBiologicalAge": return "Checking the Phenotypic Age panel";
     case "classifyJournalEntry": return "Tagging the journal entry";
     case "proposeWorkout": return "Designing a workout";

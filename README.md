@@ -1,8 +1,8 @@
 # Bite
 
-**Bite is a proactive AI health coach for iOS.** It connects sleep, heart rate, workouts, nutrition, journaling and lab reports to an agent that learns your personal baseline, starts conversations when something changes, and follows up on its own advice.
+**Bite is a health logging and AI coach app for iOS.** It connects authorized health observations, workouts, nutrition, journaling and encrypted lab reports to a tool-driven coach while keeping source, freshness and data gaps visible.
 
-Most health apps show you charts and wait. Bite is built around the opposite idea: the coach should notice things first, explain why they matter, and check back later to see if the advice worked.
+The current product responds to user-initiated Coach turns and renders measured data. Recurring Coach check-ins and proactive background conversations are deliberately disabled until their local scheduling and cancellation lifecycle is complete.
 
 ## Screenshots
 
@@ -12,21 +12,20 @@ Most health apps show you charts and wait. Bite is built around the opposite ide
 
 ## What it does
 
-* **Chat with a coach that has your data.** A streaming chat agent with 29 typed tools: it can read your health snapshot, log food from a photo or free text, propose workouts and training plans, track hydration, caffeine, weight and menstrual cycle.
+* **Chat with a coach that has your data.** A streaming chat agent with 27 typed tools: it can read an authorized health snapshot, log food from text or a real multimodal photo input, propose workouts and training plans, and track hydration, caffeine, weight and menstrual cycle.
 * **Long term memory.** After every conversation turn, a background pass extracts stable facts about you (goals, preferences, barriers), deduplicates them against existing memories with embeddings, and feeds them back as context in future conversations.
-* **Scheduled check ins.** The agent can schedule recurring questions ("ask me about sleep at 22:00") that become local alarms on the phone.
 * **Lab report understanding.** Upload a PDF or photo of blood work. The pipeline extracts structured biomarkers, stores them encrypted with a per user key, and the coach reasons about them in chat.
 * **Clinical Phenotypic Age.** Implements the published Levine 2018 equation only when age at collection and all nine required blood biomarkers are present in one dated lab panel. Wearable and lifestyle data are not converted into years.
 * **Healthspan Trend foundation.** Reports source-specific activity, sleep, cardiorespiratory, autonomic and body-data eligibility with auditable baselines, freshness, coverage and exclusions. It deliberately emits no wearable-derived biological age, pace-of-aging number, composite score or unvalidated Recovery percentage.
 * **Source-aware health sync.** Apple Health uses anchored queries for sleep stages, heart/vitals, workouts and body measurements with immutable correction/deletion revisions. Google Health uses bounded raw-v4 pages for steps, heart rate, weight and body fat while retaining device/app provenance; civil-date-only metrics remain excluded until they can be represented without invented timestamps.
-* **Impact analysis.** Correlates journal tags (alcohol, late meals, stress) with sleep and recovery data from HealthKit, so the coach can say what is actually affecting you.
+* **Nutrition summaries and projections.** Descriptive macro summaries use logged food rows. Trend projections require at least seven actually logged days, omit missing days instead of converting them to zero, and expose raw R² fit quality. Journal-to-recovery correlations remain unavailable until paired canonical outcomes exist.
 * **Widgets and Live Activities.** Home Screen widgets for macros, hydration and energy, plus a workout Live Activity on the lock screen and Dynamic Island.
 
 ## How it works
 
 Two apps in one repo:
 
-* **iOS app** (`Bite/`, `BiteWidgets/`): SwiftUI, iOS 18+, SwiftData for local persistence, HealthKit for biometrics. Talks to the worker over SSE for streaming chat.
+* **iOS app** (`Bite/`, `BiteWidgets/`): SwiftUI, iOS 26+, SwiftData for local persistence, HealthKit for biometrics. Talks to the worker over SSE for streaming chat.
 * **Worker** (`worker/`): Cloudflare Worker in TypeScript. Auth (Firebase JWT), the agent loop, tool registry, Drizzle ORM over D1, R2 for encrypted file storage, Vectorize for memory embeddings.
 
 The agent loop is tool based: the model never writes to the database directly. Every action goes through a typed tool (Zod schemas in `worker/src/tools/`), so outputs are auditable and unit testable.
@@ -58,7 +57,7 @@ Worker:
 
 ```bash
 cd worker
-npm install
+npm ci
 npx wrangler dev
 ```
 

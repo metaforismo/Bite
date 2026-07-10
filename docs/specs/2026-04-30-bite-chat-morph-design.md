@@ -367,7 +367,7 @@ prominent.
    ~0.45s spring window. Verify: composer stays anchored at bottom; orb
    hero, greeting, cards fade in coherently; no mid-transition jump.
 3. **Coach idle** — orb centered; date stamp; "What's up, Test?" greeting;
-   2 cards visible (Predictive modeling + Log food); third card peeks on
+   2 cards visible (Nutrition trend + Log food); third card peeks on
    the right edge.
 4. **Horizontal scroll** — swipe left reveals Analyze labs, Symptom
    check, Training plan, Goal setting.

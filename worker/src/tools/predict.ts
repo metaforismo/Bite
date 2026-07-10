@@ -3,7 +3,7 @@ import { defineTool } from "./types";
 import { getRangeTool } from "./getRange";
 
 /**
- * Simple linear-regression forecast for a metric over the next `horizon`
+ * Descriptive linear-regression projection for a logged nutrition metric.
  * days. Emits two artifacts:
  *   - chart: a line with history + projection
  *   - confidence_dial: a 0-1 confidence value derived from R^2 of the fit
@@ -30,9 +30,9 @@ function isoDay(d: Date): string {
 export const predictTool = defineTool({
   name: "predict",
   description:
-    "Predict the next N days of a metric (kcal/protein/carbs/fat/fiber) by linear regression " +
-    "on the user's last 30 days. Emits a chart artifact (history + projection) and a " +
-    "confidence_dial artifact derived from R^2.",
+    "Project the recent logged trend of kcal/protein/carbs/fat/fiber with linear regression. " +
+    "This is a continuation of logging behavior, not a physiological forecast. Requires at " +
+    "least seven logged days and emits fit quality derived directly from R².",
   input: z
     .object({
       metric: Metric,
@@ -79,19 +79,19 @@ export const predictTool = defineTool({
       { start: isoDay(startDate), end: isoDay(endDate) },
       ctx
     );
-    const history = range.days.map((d) => ({
-      date: d.date,
-      value: (d as Record<string, number | string>)[args.metric] as number,
+    const observed = selectObservedLoggedPoints(range.days, args.metric);
+    const history = observed.map(({ index, value }) => ({
+      date: range.days[index]!.date,
+      value,
     }));
-
-    const xs = history.map((_, i) => i);
-    const ys = history.map((h) => h.value);
+    const xs = observed.map(({ index }) => index);
+    const ys = observed.map(({ value }) => value);
     const fit = linreg(xs, ys);
 
     const projection: { date: string; value: number }[] = [];
     for (let i = 1; i <= args.horizon; i++) {
       const d = new Date(endDate.getTime() + i * 24 * 60 * 60 * 1000);
-      const x = history.length - 1 + i;
+      const x = range.days.length - 1 + i;
       const y = fit.intercept + fit.slope * x;
       projection.push({ date: isoDay(d), value: Math.max(0, y) });
     }
@@ -103,7 +103,7 @@ export const predictTool = defineTool({
       version: 1,
       payload: {
         chartType: "line",
-        title: `${args.metric} forecast — next ${args.horizon}d`,
+        title: `${args.metric} logged-trend projection — next ${args.horizon}d`,
         metric: args.metric,
         unit: args.metric === "kcal" ? "kcal" : "g",
         history,
@@ -119,13 +119,10 @@ export const predictTool = defineTool({
       type: "confidence_dial",
       version: 1,
       payload: {
-        title: "Forecast confidence",
-        // Map R^2 (which can be very small for noisy logs) into a more
-        // user-readable 0-1 with a floor — we don't want to scare the user
-        // with "0.02" on a real but noisy trend.
-        confidence: Math.min(1, Math.max(0.1, Math.abs(fit.r2))),
+        title: "Trend fit quality",
+        confidence: projectionFitQuality(fit.r2),
         rationale:
-          "Linear fit over your last 30 days. Higher = more consistent recent pattern.",
+          `R² from ${observed.length} logged days in the last 30 days. This measures fit consistency, not clinical confidence.`,
       },
     });
 
@@ -148,6 +145,24 @@ export const predictTool = defineTool({
     };
   },
 });
+
+export function selectObservedLoggedPoints(
+  days: Array<{ count: number } & Record<string, number | string>>,
+  metric: z.infer<typeof Metric>
+): Array<{ index: number; value: number }> {
+  const observed = days
+    .map((day, index) => ({ index, day }))
+    .filter(({ day }) => day.count > 0)
+    .map(({ index, day }) => ({ index, value: day[metric] as number }));
+  if (observed.length < 7) {
+    throw new Error("not_enough_logged_days: at least 7 logged days are required");
+  }
+  return observed;
+}
+
+export function projectionFitQuality(r2: number): number {
+  return Math.min(1, Math.max(0, r2));
+}
 
 export function linreg(
   xs: number[],
