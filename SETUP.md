@@ -81,6 +81,11 @@ pnpm db:migrate:remote
 pnpm deploy
 ```
 
+Keep the non-secret `FILE_ENCRYPTION_KEY_ID` in `worker/wrangler.toml`. Before
+rotating the master key, follow the previous-key migration procedure in
+`worker/README.md`; changing the secret alone would make retained files
+unreadable.
+
 For local dev:
 
 ```bash

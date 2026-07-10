@@ -50,6 +50,24 @@ wrangler secret put FIREBASE_PRIVATE_KEY            # paste the PEM with \n esca
 wrangler secret put FILE_ENCRYPTION_MASTER_KEY      # `openssl rand -hex 32`
 ```
 
+Set a non-secret key label in `wrangler.toml` (for example
+`FILE_ENCRYPTION_KEY_ID = "2026-07"`). Every object stores that label, never
+the key itself. To rotate without making existing documents unreadable:
+
+1. Move the old label/key to `FILE_ENCRYPTION_PREVIOUS_KEY_ID` and the
+   `FILE_ENCRYPTION_PREVIOUS_MASTER_KEY` secret.
+2. Install a new `FILE_ENCRYPTION_KEY_ID` and `FILE_ENCRYPTION_MASTER_KEY`.
+3. Keep both keys until a reviewed, auditable re-encryption job has migrated
+   every retained object and verified that no previous-key objects remain.
+
+The runtime can read one previous key, but this repository does not yet ship
+the bulk re-encryption job. Do not remove the previous secret or claim rotation
+complete until that operational tool lands.
+
+Objects uploaded before the encrypted-object format was introduced have no
+authenticated encryption metadata and are deliberately rejected. Delete them
+and ask the user to upload the source again; do not add a plaintext fallback.
+
 For local development you can put the same names in a `.dev.vars` file (gitignored).
 
 ## Run locally
@@ -96,5 +114,5 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 ## Notes
 
 - `firebase-admin` requires `nodejs_compat`, already set in `wrangler.toml`.
-- File uploads are encrypted with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). Master key compromise rotates all users; per-user key compromise affects only that user.
+- File uploads are validated and encrypted before R2 with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). File ID and MIME type are authenticated as AAD, and SHA-256 plus plaintext length are verified after decryption. Rotation supports one previous key while objects are re-encrypted.
 - The LLM router (`src/llm/router.ts`) maps `cheap`/`vision` flags to OpenRouter model ids; pass `model:` to override explicitly.

@@ -48,11 +48,11 @@ After every assistant turn, `worker/src/llm/memory.ts` runs a cheap pass that pr
 
 ## Lab report pipeline
 
-`worker/src/jobs/analyze.ts`: the user uploads a PDF or photo. Files are encrypted client side of the API boundary with a per user AES GCM key (derived in `worker/src/encryption.ts`) and stored in R2. The pipeline decrypts, extracts text (or hands the image to the vision tier), asks the mid tier for a strict JSON list of biomarkers with reference ranges, and persists `lab_reports` and `biomarkers` rows. The coach can then reason about labs in chat.
+`worker/src/jobs/analyze.ts`: the user uploads a PDF or photo through the authenticated worker over HTTPS. The worker validates the declared type, size, and file signature, then encrypts the bytes before R2 storage with a per-user AES-GCM key derived in `worker/src/encryption.ts`. The pipeline rejects plaintext and integrity failures, decrypts valid objects, extracts text (or hands the image to the vision tier), asks the mid tier for a strict JSON list of biomarkers with reference ranges, and persists `lab_reports` and `biomarkers` rows. The coach can then reason about labs in chat.
 
 ## Privacy posture
 
-* Health data is stored per user and encrypted at the file level with per user keys.
+* Health documents are validated by declared size, media type, and file signature, then encrypted before R2 storage with per-user keys derived via HKDF. AES-GCM additional authenticated data binds each object to its user, file ID, and media type; unencrypted or tampered objects are rejected during analysis.
 * The worker only ever sends the model the minimal context a tool needs.
 * Secrets live in Wrangler secrets, never in the repo.
 * Lab summaries are framed as "discuss with your clinician", not diagnoses.

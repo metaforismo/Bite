@@ -75,7 +75,8 @@ async function deriveUserKey(uid: string, masterKeyHex: string): Promise<CryptoK
 export async function encryptForUser(
   plaintext: ArrayBuffer | Uint8Array | string,
   uid: string,
-  masterKeyHex: string
+  masterKeyHex: string,
+  associatedData?: string
 ): Promise<Uint8Array> {
   const key = await deriveUserKey(uid, masterKeyHex);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -85,7 +86,15 @@ export async function encryptForUser(
       : plaintext instanceof Uint8Array
         ? plaintext
         : new Uint8Array(plaintext);
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
+  const cipher = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: associatedData ? utf8(associatedData) : undefined,
+    },
+    key,
+    data
+  );
   return concatBytes(iv, new Uint8Array(cipher));
 }
 
@@ -95,7 +104,8 @@ export async function encryptForUser(
 export async function decryptForUser(
   ciphertext: ArrayBuffer | Uint8Array,
   uid: string,
-  masterKeyHex: string
+  masterKeyHex: string,
+  associatedData?: string
 ): Promise<Uint8Array> {
   const key = await deriveUserKey(uid, masterKeyHex);
   const buf =
@@ -105,6 +115,14 @@ export async function decryptForUser(
   }
   const iv = buf.slice(0, IV_BYTES);
   const body = buf.slice(IV_BYTES);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, body);
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: associatedData ? utf8(associatedData) : undefined,
+    },
+    key,
+    body
+  );
   return new Uint8Array(plain);
 }

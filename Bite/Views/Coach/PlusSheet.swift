@@ -193,8 +193,16 @@ struct PlusSheet: View {
             guard let url = urls.first, url.startAccessingSecurityScopedResource() else { return }
             defer { url.stopAccessingSecurityScopedResource() }
             let data = try Data(contentsOf: url)
-            let kind: FileKind = url.pathExtension.lowercased() == "pdf" ? .pdf : .image
-            uploadAndAnalyze(data: data, kind: kind, displayName: url.lastPathComponent)
+            if url.pathExtension.lowercased() == "pdf" {
+                uploadAndAnalyze(data: data, kind: .pdf, displayName: url.lastPathComponent)
+            } else {
+                guard let image = UIImage(data: data),
+                      let jpeg = image.jpegData(compressionQuality: 0.9)
+                else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                uploadAndAnalyze(data: jpeg, kind: .image, displayName: normalizedJPEGName(url.lastPathComponent))
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -203,12 +211,20 @@ struct PlusSheet: View {
     private func handlePhotoPick(_ item: PhotosPickerItem) async {
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
+            guard let image = UIImage(data: data),
+                  let jpeg = image.jpegData(compressionQuality: 0.9)
+            else { throw CocoaError(.fileReadCorruptFile) }
             await MainActor.run {
-                uploadAndAnalyze(data: data, kind: .image, displayName: "photo.jpg")
+                uploadAndAnalyze(data: jpeg, kind: .image, displayName: "photo.jpg")
             }
         } catch {
             await MainActor.run { self.error = error.localizedDescription }
         }
+    }
+
+    private func normalizedJPEGName(_ original: String) -> String {
+        let stem = (original as NSString).deletingPathExtension
+        return "\(stem.isEmpty ? "image" : stem).jpg"
     }
 
     private func uploadAndAnalyze(data: Data, kind: FileKind, displayName: String) {

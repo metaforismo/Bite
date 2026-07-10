@@ -13,6 +13,20 @@ struct FileAnalyzeResponse: Decodable, Sendable {
     let status: String          // "queued" | "processing" | "complete" | "failed"
 }
 
+enum FileUploadValidationError: LocalizedError, Sendable {
+    case empty
+    case tooLarge(maximumBytes: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .empty:
+            return "The selected file is empty."
+        case .tooLarge(let maximumBytes):
+            return "The selected file exceeds the \(maximumBytes / 1_048_576) MB upload limit."
+        }
+    }
+}
+
 enum FileKind: String, Sendable {
     case pdf, image
     var mimeType: String {
@@ -25,10 +39,13 @@ enum FileKind: String, Sendable {
 
 /// Two-step upload + analyze flow:
 /// 1. POST /v1/files/upload-url -> presigned R2 URL + fileId
-/// 2. PUT bytes directly to R2
+/// 2. PUT bytes through the authenticated worker, which validates and encrypts
+///    them before R2 storage
 /// 3. POST /v1/files/{id}/analyze -> kicks off lab parsing job
 @MainActor
 final class FileUploadService {
+    static let maximumUploadBytes = 12 * 1024 * 1024
+
     let api: BiteAPIClient
 
     init(api: BiteAPIClient) {
@@ -36,6 +53,10 @@ final class FileUploadService {
     }
 
     func upload(data: Data, kind: FileKind, displayName: String, in context: ModelContext) async throws -> SDFile {
+        guard !data.isEmpty else { throw FileUploadValidationError.empty }
+        guard data.count <= Self.maximumUploadBytes else {
+            throw FileUploadValidationError.tooLarge(maximumBytes: Self.maximumUploadBytes)
+        }
         struct Body: Encodable {
             let mimeType: String
             let displayName: String

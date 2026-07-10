@@ -21,6 +21,11 @@ export interface Env {
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
   FILE_ENCRYPTION_MASTER_KEY: string;
+  /** Non-secret label stored with each ciphertext to support controlled rotation. */
+  FILE_ENCRYPTION_KEY_ID?: string;
+  /** Optional one-generation fallback used only while re-encrypting old objects. */
+  FILE_ENCRYPTION_PREVIOUS_KEY_ID?: string;
+  FILE_ENCRYPTION_PREVIOUS_MASTER_KEY?: string;
 }
 
 /**

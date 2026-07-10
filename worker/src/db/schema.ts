@@ -199,6 +199,10 @@ export const files = sqliteTable("files", {
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
   uploadedAt: integer("uploaded_at", { mode: "number" }).notNull(),
+  // pending -> uploading -> stored. Legacy rows migrate to stored so an old
+  // object can never be overwritten through the upload proxy.
+  uploadState: text("upload_state").notNull().default("stored"),
+  uploadStartedAt: integer("upload_started_at", { mode: "number" }),
 });
 
 // ---------------------------------------------------------------------------
