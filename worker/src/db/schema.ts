@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /**
  * Bite D1 schema.
@@ -27,6 +27,55 @@ export const users = sqliteTable("users", {
   profileJSON: text("profile_json"),
   profileUpdatedAt: integer("profile_updated_at", { mode: "number" }),
 });
+
+// ---------------------------------------------------------------------------
+// health_observations — immutable, source-attributed Apple/Google facts
+// ---------------------------------------------------------------------------
+export const healthObservations = sqliteTable("health_observations", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  provider: text("provider").notNull(),
+  sourceFamily: text("source_family").notNull(),
+  sourceOriginId: text("source_origin_id").notNull(),
+  sourceApp: text("source_app").notNull(),
+  deviceModel: text("device_model"),
+  recordingMethod: text("recording_method").notNull(),
+  providerField: text("provider_field").notNull(),
+  measurementProtocol: text("measurement_protocol").notNull(),
+  measurementWindowSeconds: integer("measurement_window_seconds"),
+  physiologicalContext: text("physiological_context").notNull(),
+  providerAlgorithmVersion: text("provider_algorithm_version"),
+  externalId: text("external_id").notNull(),
+  revision: integer("revision").notNull(),
+  metric: text("metric").notNull(),
+  statistic: text("statistic").notNull(),
+  value: real("value"),
+  unit: text("unit").notNull(),
+  granularity: text("granularity").notNull(),
+  physicalStartAt: integer("physical_start_at", { mode: "number" }).notNull(),
+  physicalEndAt: integer("physical_end_at", { mode: "number" }).notNull(),
+  timeZoneStartId: text("time_zone_start_id"),
+  timeZoneEndId: text("time_zone_end_id"),
+  localOffsetStartMinutes: integer("local_offset_start_minutes").notNull(),
+  localOffsetEndMinutes: integer("local_offset_end_minutes").notNull(),
+  civilDate: text("civil_date").notNull(),
+  capturedAt: integer("captured_at", { mode: "number" }).notNull(),
+  syncedAt: integer("synced_at", { mode: "number" }),
+  ingestedAt: integer("ingested_at", { mode: "number" }).notNull(),
+  sampleCount: integer("sample_count"),
+  expectedSampleCount: integer("expected_sample_count"),
+  missingReason: text("missing_reason"),
+  deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+  qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"),
+  payloadDigest: text("payload_digest").notNull(),
+}, (table) => [
+  uniqueIndex("health_observation_revision_unique").on(
+    table.firebaseUid, table.provider, table.externalId, table.providerField, table.revision
+  ),
+  index("health_observation_metric_time_idx").on(
+    table.firebaseUid, table.metric, table.physicalStartAt
+  ),
+]);
 
 // ---------------------------------------------------------------------------
 // threads
@@ -397,6 +446,8 @@ export const requestLog = sqliteTable("request_log", {
 // Type exports for application use.
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+export type HealthObservation = typeof healthObservations.$inferSelect;
+export type NewHealthObservation = typeof healthObservations.$inferInsert;
 export type Thread = typeof threads.$inferSelect;
 export type NewThread = typeof threads.$inferInsert;
 export type Message = typeof messages.$inferSelect;
@@ -434,6 +485,7 @@ export type NewJournalTag = typeof journalTags.$inferInsert;
 //   drizzle(env.DB, { schema });
 export const tables = {
   users,
+  healthObservations,
   threads,
   messages,
   artifacts,

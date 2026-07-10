@@ -9,6 +9,7 @@ import chatRoute from "./routes/chat";
 import chatStreamRoute from "./routes/chat-stream";
 import filesRoute from "./routes/files";
 import v2Route from "./routes/v2";
+import healthObservationsRoute from "./routes/health-observations";
 
 /**
  * Bite worker entry point.
@@ -57,6 +58,7 @@ v1.route("/", chatRoute);
 v1.route("/", chatStreamRoute);
 v1.route("/", filesRoute);
 v1.route("/", v2Route);
+v1.route("/", healthObservationsRoute);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.

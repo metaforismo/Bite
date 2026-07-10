@@ -51,12 +51,28 @@ clearly named, versioned Bite metrics from the exposed observations.
 
 ## Source-aware observation contract
 
+The Worker now implements this boundary in `health_observations` and the
+authenticated `POST /v1/health-observations` batch endpoint. Revisions are
+immutable and idempotent by provider/external ID/provider field/revision, so
+one Google v4 data point can preserve multiple canonical facts. Reusing a fact
+revision with different content is a conflict, not an overwrite. Daily reconciliation
+never sums Apple and Google totals; a cross-provider overlap remains unresolved
+until a metric-specific source preference is explicit. Before derivation, only
+the highest revision in each provider/external-ID chain survives, so a newer
+tombstone cannot accidentally reveal an older value. Samples and arbitrary
+intervals are not collapsed by civil date; they remain separate facts for a
+later metric-specific aggregation pipeline.
+
 The ingestion PR must preserve immutable raw observations before deriving
 daily features. At minimum every observation needs:
 
-- canonical metric, value, canonical unit, statistic, and measurement method;
-- physical UTC start/end plus local offset and civil date;
-- provider, source app, device model, recording method, and external record ID;
+- canonical metric, value, canonical unit, statistic, granularity, provider
+  field, measurement protocol/window, physiological context, and provider
+  algorithm version where available;
+- physical UTC start/end plus authoritative offsets at both boundaries, civil
+  date, and optional IANA zone identities when the provider supplies them;
+- provider, stable source-lineage ID, source app, device model, recording
+  method, and external record ID;
 - captured, synced, and ingested timestamps;
 - revision/deletion state, sample count, expected coverage, and quality flags;
 - explicit missing reason: not measured, not synced, denied, unsupported,
@@ -130,7 +146,8 @@ review.
 
 - PR A: secure file ingestion and privacy lifecycle.
 - PR B: this scientific boundary plus clinical Phenotypic Age.
-- PR C: source-neutral observations, daily features, and local-to-worker sync.
+- PR C: source-neutral observations and fail-closed daily reconciliation
+  (implemented); local-to-worker sync remains next.
 - PR D: Google OAuth, encrypted tokens, disconnect/delete, and connection UI.
 - PR E: backfill, webhooks, reconciliation, and data-quality UI.
 - PR F: Daily Recovery with baseline/exclusion tests.

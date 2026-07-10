@@ -88,6 +88,7 @@ pnpm deploy
 - `POST /v1/chat/threads` — create a chat thread
 - `GET  /v1/chat/threads` — list threads (50 most recent)
 - `GET  /v1/chat/threads/:id` — thread + last 100 messages
+- `POST /v1/health-observations` — idempotent source-attributed Apple/Google observation batch
 
 All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …` header.
 
