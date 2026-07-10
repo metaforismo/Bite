@@ -18,8 +18,26 @@ export class GoogleConnectionUnavailableError extends Error {
 export async function getValidGoogleAccessToken(
   env: Env,
   uid: string,
-  now = Date.now(),
-  retryAfterRace = true
+  now = Date.now()
+): Promise<string> {
+  return resolveGoogleAccessToken(env, uid, now, false, true);
+}
+
+/** Refreshes even an unexpired access token, used once after an API 401. */
+export async function forceRefreshGoogleAccessToken(
+  env: Env,
+  uid: string,
+  now = Date.now()
+): Promise<string> {
+  return resolveGoogleAccessToken(env, uid, now, true, true);
+}
+
+async function resolveGoogleAccessToken(
+  env: Env,
+  uid: string,
+  now: number,
+  forceRefresh: boolean,
+  retryAfterRace: boolean
 ): Promise<string> {
   const db = drizzle(env.DB);
   const row = (await db.select().from(googleHealthConnections)
@@ -30,7 +48,7 @@ export async function getValidGoogleAccessToken(
       row.status === "reauthorization_required" ? "reauthorization_required" : "not_connected"
     );
   }
-  if (row.accessTokenExpiresAt > now + REFRESH_SKEW_MS) {
+  if (!forceRefresh && row.accessTokenExpiresAt > now + REFRESH_SKEW_MS) {
     return decryptGoogleSecret(row.encryptedAccessToken, uid, "access_token", "connection", env.GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY);
   }
 
@@ -70,7 +88,7 @@ export async function getValidGoogleAccessToken(
       }).from(googleHealthConnections)
         .where(eq(googleHealthConnections.firebaseUid, uid)).limit(1))[0];
       if (current && current.tokenVersion !== row.tokenVersion && retryAfterRace) {
-        return getValidGoogleAccessToken(env, uid, now, false);
+        return resolveGoogleAccessToken(env, uid, now, false, false);
       }
       const marked = await db.update(googleHealthConnections).set({
         status: "reauthorization_required",
@@ -94,14 +112,14 @@ export async function getValidGoogleAccessToken(
         throw new GoogleConnectionUnavailableError("reauthorization_required");
       }
       if (latest?.status === "connected" && latest.tokenVersion !== row.tokenVersion && retryAfterRace) {
-        return getValidGoogleAccessToken(env, uid, now, false);
+        return resolveGoogleAccessToken(env, uid, now, false, false);
       }
       throw new GoogleConnectionUnavailableError("not_connected");
     }
     throw new GoogleConnectionUnavailableError("refresh_failed");
   }
 
-  if (retryAfterRace) return getValidGoogleAccessToken(env, uid, now, false);
+  if (retryAfterRace) return resolveGoogleAccessToken(env, uid, now, false, false);
   throw new GoogleConnectionUnavailableError("refresh_failed");
 }
 

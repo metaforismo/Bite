@@ -93,6 +93,7 @@ pnpm deploy
 - `POST /v1/health-observations` — idempotent source-attributed Apple/Google observation batch
 - `POST /v1/integrations/google-health/authorization-sessions` — start one-time state + PKCE consent
 - `GET  /v1/integrations/google-health` — authoritative connection and granted-scope status
+- `POST /v1/integrations/google-health/sync` — bounded, resumable raw-v4 backfill/incremental scan
 - `DELETE /v1/integrations/google-health?deleteImportedData=true` — revoke and optionally delete imports
 - `GET  /oauth/google-health/callback` — fixed public Google OAuth callback; never accepts a client redirect
 
@@ -103,4 +104,6 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 - `firebase-admin` requires `nodejs_compat`, already set in `wrangler.toml`.
 - File uploads are encrypted with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). Master key compromise rotates all users; per-user key compromise affects only that user.
 - Google OAuth credentials use a separate master key, purpose/context-bound HKDF, AES-256-GCM, one-use state, PKCE S256, and token-version compare-and-swap. See [`docs/google-health-oauth-setup.md`](../docs/google-health-oauth-setup.md).
+- Google sync reads raw `dataPoints.list` pages so source app/device/platform provenance is retained. The implemented mapper supports physical-time `steps`, `heart-rate`, `weight`, and `body-fat`; civil-date-only daily types are deliberately excluded until the observation schema can represent them without fabricated UTC timestamps. Page tokens are persisted with fixed window bounds, and absence becomes a tombstone only after every page in that authoritative window has been stored. Real-account staging remains a release gate because Google does not provide a Health API sandbox.
+- A minute cron gives each due Google checkpoint one page per fair sweep (16 jobs maximum), while completed streams wait 15 minutes before polling again and retry-limited streams honor their stored backoff. Observation and membership inserts are fenced by both the connected credential state and the exact scan lease, so disconnect-and-delete wins over an in-flight provider response.
 - The LLM router (`src/llm/router.ts`) maps `cheap`/`vision` flags to OpenRouter model ids; pass `model:` to override explicitly.

@@ -46,10 +46,29 @@ nonisolated struct GoogleHealthDisconnectDTO: Decodable, Equatable, Sendable {
     let googleRevocationConfirmed: Bool
 }
 
+nonisolated struct GoogleHealthSyncDTO: Decodable, Equatable, Sendable {
+    struct Result: Decodable, Equatable, Sendable {
+        let dataType: String
+        let status: String
+        let pages: Int
+        let accepted: Int
+        let duplicates: Int
+        let deleted: Int
+        let errorCode: String?
+    }
+
+    let results: [Result]
+    let pagesUsed: Int
+    let pageBudget: Int
+}
+
 nonisolated struct GoogleHealthConnectionClient: Sendable {
     var fetchStatus: @Sendable () async throws -> GoogleHealthConnectionDTO
     var createAuthorizationSession: @Sendable () async throws -> GoogleHealthAuthorizationSessionDTO
     var disconnect: @Sendable (_ deleteImportedData: Bool) async throws -> GoogleHealthDisconnectDTO
+    var sync: @Sendable () async throws -> GoogleHealthSyncDTO = {
+        GoogleHealthSyncDTO(results: [], pagesUsed: 0, pageBudget: 0)
+    }
 
     static func live(api: BiteAPIClient) -> Self {
         Self(
@@ -69,6 +88,9 @@ nonisolated struct GoogleHealthConnectionClient: Sendable {
                         )
                     ]
                 )
+            },
+            sync: {
+                try await api.postEmpty("/v1/integrations/google-health/sync")
             }
         )
     }

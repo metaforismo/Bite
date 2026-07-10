@@ -61,8 +61,10 @@ final class SettingsViewModel {
         weightEntries = storage.loadWeightEntries()
     }
 
-    func eraseAllLocalData() async throws {
-        try await storage.eraseAllUserData()
+    func eraseAllLocalData(finalizeBoundary: () throws -> Void = {}) async throws {
+        saveTask?.cancel()
+        saveTask = nil
+        try await storage.eraseAllUserData(finalizeBoundary: finalizeBoundary)
     }
 
     func exportData() -> Data {

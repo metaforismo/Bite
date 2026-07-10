@@ -4,6 +4,8 @@ import { drizzle } from "drizzle-orm/d1";
 import {
   googleHealthConnections,
   googleHealthOauthAttempts,
+  googleHealthSyncCheckpoints,
+  googleHealthSyncSeen,
   healthObservations,
   users,
 } from "../db/schema";
@@ -138,6 +140,19 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
     inArray(googleHealthOauthAttempts.status, ["pending", "claimed"])
   ));
 
+  const row = (await db.select().from(googleHealthConnections)
+    .where(eq(googleHealthConnections.firebaseUid, uid)).limit(1))[0];
+  if (row) {
+    // This is the write fence for in-flight syncs. Every observation insert is
+    // conditional on this row still being connected, so the barrier must be
+    // committed before local deletion begins.
+    await db.update(googleHealthConnections).set({
+      status: "revocation_pending",
+      revocationRequestedAt: now,
+      updatedAt: now,
+    }).where(eq(googleHealthConnections.firebaseUid, uid));
+  }
+
   // Imported data deletion is independent from credential state. This keeps
   // the privacy control effective for orphaned observations and after a prior
   // disconnect that intentionally retained imported data.
@@ -148,17 +163,15 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
     ));
   }
 
-  const row = (await db.select().from(googleHealthConnections)
-    .where(eq(googleHealthConnections.firebaseUid, uid)).limit(1))[0];
+  // Page tokens and authoritative-window membership belong to the linked
+  // Google health user. They must never survive disconnect/reconnect, where a
+  // different Google account could be linked under the same Bite identity.
+  await db.delete(googleHealthSyncSeen).where(eq(googleHealthSyncSeen.firebaseUid, uid));
+  await db.delete(googleHealthSyncCheckpoints).where(eq(googleHealthSyncCheckpoints.firebaseUid, uid));
+
   if (!row) return c.json({
     status: "disconnected", deletedImportedData: deleteImportedData, googleRevocationConfirmed: true,
   });
-
-  await db.update(googleHealthConnections).set({
-    status: "revocation_pending",
-    revocationRequestedAt: now,
-    updatedAt: now,
-  }).where(eq(googleHealthConnections.firebaseUid, uid));
 
   let revoked = false;
   try {

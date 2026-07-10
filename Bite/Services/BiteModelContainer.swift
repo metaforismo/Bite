@@ -33,6 +33,7 @@ enum BiteModelContainer {
         LabReport.self,
         CheckInSchedule.self,
         SDFile.self,
+        SDAppleHealthObservationLedger.self,
     ]
     static let schema = Schema(userDataModelTypes)
 

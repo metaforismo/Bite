@@ -58,7 +58,7 @@ The Google token key is intentionally separate from
 separation and authenticated context for the user, secret type, key version,
 and authorization attempt or connection.
 
-Apply `0008_google_health_oauth.sql`, then deploy. The Worker refuses placeholder
+Apply `0008_google_health_oauth.sql` and `0009_google_health_sync.sql`, then deploy. The Worker refuses placeholder
 client IDs, non-HTTPS callbacks, callback path changes, URL credentials, custom
 ports, or an unexpected iOS callback scheme.
 
@@ -72,10 +72,35 @@ ports, or an unexpected iOS callback scheme.
 - `GET /v1/integrations/google-health` is the authenticated source of truth for
   connected, reauthorization-required, revocation-pending, and partial-scope
   states.
+- `POST /v1/integrations/google-health/sync` runs at most ten raw-v4 pages per
+  request (four by default), with a 42-day initial window configurable up to
+  90 days. `rescanDays` starts an explicit authoritative repair window of up
+  to 90 days when no scan is already active. Incremental windows overlap by
+  seven days to absorb delayed device uploads. The checkpoint pins the filter
+  bounds and page token until the last page. A
+  completed window is replay-safe: changed canonical payloads create immutable
+  revisions and records absent from the complete authoritative window receive
+  tombstone revisions. Partial, malformed, denied, or rate-limited scans never
+  infer deletion. A bounded minute cron continues partial scans fairly, one
+  page per due checkpoint and at most 16 checkpoints per sweep. Completed
+  streams are not polled again for 15 minutes, and transient failures retain
+  their longer retry deadline.
 - `DELETE /v1/integrations/google-health?deleteImportedData=true` immediately
   blocks token use and deletes imported Google observations. If Google is
   temporarily unavailable, encrypted revocation material remains in a
   `revocation_pending` row for retry; Bite does not claim remote revocation.
+
+The initial sync deliberately uses raw `dataPoints.list`, not `:reconcile`,
+because raw points retain `DataSource` device/application/platform lineage.
+Only `steps`, `heart-rate`, `weight`, and `body-fat` are enabled in this slice.
+Google's daily RHR/HRV/SpO2/temperature/respiratory records carry a civil date
+without a physical UTC interval; they remain disabled until the canonical
+schema gains civil-only temporal support. Do not synthesize midnight UTC.
+
+Disconnect first changes the credential state to `revocation_pending`, which
+is also the database write fence for every sync insert. Only then does it
+delete imported observations and cursor state. An in-flight Google response
+therefore cannot recreate rows after a successful disconnect-and-delete.
 
 ## Live acceptance gate
 

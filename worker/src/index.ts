@@ -10,6 +10,8 @@ import chatStreamRoute from "./routes/chat-stream";
 import filesRoute from "./routes/files";
 import v2Route from "./routes/v2";
 import healthObservationsRoute from "./routes/health-observations";
+import googleHealthSyncRoute from "./routes/google-health-sync";
+import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
 import {
   googleHealthAuthenticatedRoutes,
   googleHealthCallbackRoutes,
@@ -69,6 +71,7 @@ v1.route("/", filesRoute);
 v1.route("/", v2Route);
 v1.route("/", healthObservationsRoute);
 v1.route("/", googleHealthAuthenticatedRoutes);
+v1.route("/", googleHealthSyncRoute);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.
@@ -81,7 +84,11 @@ app.notFound((c) => c.json({ error: "not_found" }, 404));
 
 export default {
   fetch: app.fetch,
-  scheduled(_controller: ScheduledController, env: AppBindings["Bindings"], ctx: ExecutionContext) {
+  scheduled(controller: ScheduledController, env: AppBindings["Bindings"], ctx: ExecutionContext) {
+    if (controller.cron === "* * * * *") {
+      ctx.waitUntil(runGoogleHealthSyncSweep(env).then(() => undefined));
+      return;
+    }
     ctx.waitUntil(Promise.all([
       cleanupExpiredGoogleHealthOauthAttempts(env),
       retryPendingGoogleHealthRevocations(env),

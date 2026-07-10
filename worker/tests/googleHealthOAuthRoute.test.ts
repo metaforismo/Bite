@@ -20,6 +20,8 @@ beforeAll(async () => {
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_oauth_attempts (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, state_hash text NOT NULL UNIQUE, encrypted_code_verifier text NOT NULL, requested_scopes_json text NOT NULL, status text NOT NULL, created_at integer NOT NULL, expires_at integer NOT NULL, claimed_at integer, completed_at integer, error_code text);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS google_health_oauth_one_pending_per_user_idx ON google_health_oauth_attempts (firebase_uid) WHERE status = 'pending';");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_connections (firebase_uid text PRIMARY KEY NOT NULL, health_user_id text NOT NULL UNIQUE, encrypted_access_token text NOT NULL, encrypted_refresh_token text NOT NULL, access_token_expires_at integer NOT NULL, granted_scopes_json text NOT NULL, status text NOT NULL, token_version integer DEFAULT 1 NOT NULL, connected_at integer NOT NULL, updated_at integer NOT NULL, last_refresh_at integer, last_sync_at integer, error_code text, revocation_requested_at integer);");
+  await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_checkpoints (firebase_uid text NOT NULL, data_type text NOT NULL, high_watermark_at integer, scan_id text, window_start_at integer, window_end_at integer, page_token text, status text DEFAULT 'idle' NOT NULL, lease_owner text, lease_expires_at integer, consecutive_failures integer DEFAULT 0 NOT NULL, next_attempt_at integer, next_poll_at integer, last_success_at integer, last_error_code text, updated_at integer NOT NULL, PRIMARY KEY(firebase_uid,data_type));");
+  await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_seen (firebase_uid text NOT NULL, data_type text NOT NULL, scan_id text NOT NULL, external_id text NOT NULL, provider_field text NOT NULL, PRIMARY KEY(firebase_uid,data_type,scan_id,external_id,provider_field));");
 });
 
 afterEach(async () => {
@@ -28,6 +30,8 @@ afterEach(async () => {
   const db = (env as unknown as { DB: D1Database }).DB;
   await db.prepare("DELETE FROM google_health_oauth_attempts").run();
   await db.prepare("DELETE FROM google_health_connections").run();
+  await db.prepare("DELETE FROM google_health_sync_seen").run();
+  await db.prepare("DELETE FROM google_health_sync_checkpoints").run();
   await db.prepare("DELETE FROM health_observations").run();
   await db.prepare("DELETE FROM users").run();
 });
@@ -324,12 +328,16 @@ describe("Google Health OAuth routes", () => {
     await db.prepare("INSERT INTO google_health_connections(firebase_uid,health_user_id,encrypted_access_token,encrypted_refresh_token,access_token_expires_at,granted_scopes_json,status,token_version,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .bind(uid, "health-user-1", access, refresh, Date.now() + 1000, "[]", "connected", 1, Date.now(), Date.now()).run();
     await db.prepare("INSERT INTO health_observations(id,firebase_uid,provider,source_family,source_origin_id,source_app,recording_method,provider_field,measurement_protocol,physiological_context,external_id,revision,metric,statistic,value,unit,granularity,physical_start_at,physical_end_at,local_offset_start_minutes,local_offset_end_minutes,civil_date,captured_at,ingested_at,deleted,quality_flags_json,payload_digest) VALUES('obs',?,'google_health','google_wearables','device','Google Health','passive','steps.count','interval','daily','external',0,'steps','sum',10,'count','interval',1,2,0,0,'1970-01-01',2,2,false,'[]','digest')").bind(uid).run();
+    await db.prepare("INSERT INTO google_health_sync_checkpoints(firebase_uid,data_type,scan_id,window_start_at,window_end_at,page_token,status,consecutive_failures,updated_at) VALUES(?,'steps','old-scan',1,2,'old-token','idle',0,2)").bind(uid).run();
+    await db.prepare("INSERT INTO google_health_sync_seen(firebase_uid,data_type,scan_id,external_id,provider_field) VALUES(?,'steps','old-scan','external','steps.count')").bind(uid).run();
     __setGoogleHealthFetchForTests(googleFetch({ revokeStatus: 503 }).fetch);
     const response = await authenticatedRequest("/v1/integrations/google-health?deleteImportedData=true", { method: "DELETE" });
     expect(response.status).toBe(202);
     expect(await response.json()).toMatchObject({ status: "revocation_pending", deletedImportedData: true, googleRevocationConfirmed: false });
     expect((await db.prepare("SELECT count(*) AS count FROM health_observations WHERE firebase_uid = ?").bind(uid).first<{ count: number }>())?.count).toBe(0);
     expect((await db.prepare("SELECT status FROM google_health_connections WHERE firebase_uid = ?").bind(uid).first<{ status: string }>())?.status).toBe("revocation_pending");
+    expect(await db.prepare("SELECT firebase_uid FROM google_health_sync_checkpoints WHERE firebase_uid = ?").bind(uid).first()).toBeNull();
+    expect(await db.prepare("SELECT firebase_uid FROM google_health_sync_seen WHERE firebase_uid = ?").bind(uid).first()).toBeNull();
     __setGoogleHealthFetchForTests(googleFetch().fetch);
     await retryPendingGoogleHealthRevocations(env as any);
     expect(await db.prepare("SELECT status FROM google_health_connections WHERE firebase_uid = ?").bind(uid).first()).toBeNull();

@@ -17,6 +17,8 @@ final class GoogleHealthConnectionModel {
     }
 
     private(set) var phase: Phase = .idle
+    private(set) var isSyncing = false
+    private(set) var syncMessage: String?
 
     private let client: GoogleHealthConnectionClient
     private let authorizer: any GoogleHealthAuthorizing
@@ -38,6 +40,7 @@ final class GoogleHealthConnectionModel {
     }
 
     var isBusy: Bool {
+        if isSyncing { return true }
         switch phase {
         case .loading, .authorizing, .disconnecting:
             return true
@@ -47,6 +50,7 @@ final class GoogleHealthConnectionModel {
     }
 
     func load() async {
+        guard !isSyncing else { return }
         let generation = nextGeneration()
         let failureFallback = stablePhaseForCancellation
         phase = .loading
@@ -72,6 +76,9 @@ final class GoogleHealthConnectionModel {
             // The custom callback is only a one-time wake-up signal. Connection
             // truth and granted scopes always come from the authenticated API.
             await fetchAuthoritativeStatus(generation: generation, failureFallback: cancellationPhase)
+            if case .connected = phase {
+                await syncNow()
+            }
         } catch is CancellationError {
             guard generation == requestGeneration else { return }
             phase = cancellationPhase
@@ -94,6 +101,32 @@ final class GoogleHealthConnectionModel {
                 guard generation == requestGeneration else { return }
                 phase = .failed(Self.userFacingMessage(for: error))
             }
+        }
+    }
+
+    func syncNow() async {
+        guard !isBusy, case .connected = phase else { return }
+        let generation = nextGeneration()
+        isSyncing = true
+        syncMessage = nil
+        defer { isSyncing = false }
+        do {
+            let response = try await client.sync()
+            guard generation == requestGeneration else { return }
+            let blocked = response.results.first { $0.status == "blocked" || $0.status == "retry_wait" }
+            if let blocked {
+                syncMessage = "Sync paused for \(Self.readableDataType(blocked.dataType)). Bite preserved its cursor and will retry safely."
+            } else if response.pagesUsed == 0 {
+                syncMessage = "No new Google Health pages were available."
+            } else {
+                let accepted = response.results.reduce(0) { $0 + $1.accepted }
+                let deleted = response.results.reduce(0) { $0 + $1.deleted }
+                syncMessage = "Processed \(response.pagesUsed) page\(response.pagesUsed == 1 ? "" : "s"), imported \(accepted) changes\(deleted > 0 ? " and removed \(deleted) deleted records" : "")."
+            }
+            await fetchAuthoritativeStatus(generation: generation, failureFallback: phase)
+        } catch {
+            guard generation == requestGeneration else { return }
+            syncMessage = Self.userFacingMessage(for: error)
         }
     }
 
@@ -182,5 +215,13 @@ final class GoogleHealthConnectionModel {
             return description
         }
         return "Bite couldn't update the Google Health connection. Check your connection and try again."
+    }
+
+    private static func readableDataType(_ value: String) -> String {
+        switch value {
+        case "heart-rate": return "heart rate"
+        case "body-fat": return "body fat"
+        default: return value
+        }
     }
 }

@@ -102,6 +102,10 @@ struct BiteApp: App {
                     }
                 }
             }
+            .task(id: "\(authSession?.uid ?? "signed-out"):\(userProfile.healthEnabled)") {
+                guard authSession != nil, userProfile.healthEnabled else { return }
+                _ = try? await AppleHealthSyncService.shared.sync(profile: userProfile)
+            }
         }
         .modelContainer(BiteModelContainer.shared)
     }

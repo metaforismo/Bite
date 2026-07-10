@@ -392,9 +392,10 @@ struct SettingsView: View {
             return
         }
         do {
-            try await vm.eraseAllLocalData()
-            userProfile = .default
-            vm.draftProfile = .default
+            try await vm.eraseAllLocalData {
+                userProfile = .default
+                vm.draftProfile = .default
+            }
         } catch {
             destructiveActionError = error.localizedDescription
         }
@@ -406,9 +407,10 @@ struct SettingsView: View {
             return
         }
         do {
-            try await vm.eraseAllLocalData()
-            userProfile = .default
-            try AuthService.shared.signOut()
+            try await vm.eraseAllLocalData {
+                userProfile = .default
+                try AuthService.shared.signOut()
+            }
         } catch {
             destructiveActionError = error.localizedDescription
         }

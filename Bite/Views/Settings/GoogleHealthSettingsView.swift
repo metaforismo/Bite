@@ -15,14 +15,13 @@ struct GoogleHealthSettingsView: View {
             } header: {
                 Text("Connection")
             } footer: {
-                Text("With your permission, Bite reads sleep, activity, heart, and body measurements from Google to calculate health trends and personalize coaching. Bite does not sell this data or use it for advertising. You can disconnect and delete imported data at any time.")
+                Text("With your permission, Bite can access approved Google Health categories. The current importer uses only steps, heart rate, weight, and body fat. Bite does not sell this data or use it for advertising, and you can disconnect and delete imported data at any time.")
             }
 
             Section("Data access") {
-                dataRow("Heart and recovery", detail: "Heart rate, resting heart rate, and available HRV", icon: "heart.text.square")
-                dataRow("Sleep", detail: "Sessions and available sleep stages", icon: "bed.double.fill")
-                dataRow("Activity", detail: "Steps, workouts, energy, and available VO₂ max", icon: "figure.run")
-                dataRow("Vitals and body", detail: "Available oxygen, respiration, temperature, weight, and body composition", icon: "waveform.path.ecg")
+                dataRow("Heart", detail: "Source-attributed heart-rate samples", icon: "heart.text.square")
+                dataRow("Activity", detail: "Source-attributed step intervals", icon: "figure.walk")
+                dataRow("Body", detail: "Weight and body-fat measurements when available", icon: "scalemass")
             }
 
             if let connection = visibleConnection, !connection.grantedScopes.isEmpty {
@@ -35,7 +34,7 @@ struct GoogleHealthSettingsView: View {
             }
 
             Section("How it works") {
-                Text("Fitbit Air first syncs to Google Health. When Bite data sync is enabled, Bite imports only approved categories and preserves their original source, timestamps, and revisions so Apple and Google records are not blindly added together.")
+                Text("Fitbit first syncs through the Fitbit app to Google Health; this is not a live device stream. Bite currently imports steps, heart rate, weight, and body fat, preserving source, timestamps, revisions, and deletions so Apple and Google records are not blindly added together. Sleep and additional daily metrics remain unavailable until their civil-date and source contracts are implemented without invented timestamps.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -106,6 +105,14 @@ struct GoogleHealthSettingsView: View {
                 tint: .biteRingRecovery
             )
             .accessibilityIdentifier("googleHealth.connected")
+            actionButton(model.isSyncing ? "Syncing…" : "Sync now", systemImage: "arrow.triangle.2.circlepath") {
+                Task { await model.syncNow() }
+            }
+            if let message = model.syncMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Button(role: .destructive) {
                 showDisconnectConfirmation = true
             } label: {

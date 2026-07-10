@@ -406,6 +406,7 @@ final class OnboardingViewModel {
         profile.alcoholFrequency = alcoholFrequency
         profile.supplements = Array(supplementsSet).sorted()
         profile.coachPersonality = coachPersonality
+        profile.healthEnabled = healthKitAuthorized
 
         storage.saveProfile(profile)
         storage.seedActivityStatusIfMissing(activityStatusBaseline)

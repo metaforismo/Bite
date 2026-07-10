@@ -214,7 +214,10 @@ final class StorageService {
     /// Erases the complete local user dataset before sign-out or account
     /// switching. Failure is surfaced so authentication is never cleared while
     /// sensitive data from the previous user remains accessible.
-    func eraseAllUserData() async throws {
+    func eraseAllUserData(finalizeBoundary: () throws -> Void = {}) async throws {
+        await AppleHealthSyncService.shared.beginDataEraseBarrier()
+        defer { AppleHealthSyncService.shared.endDataEraseBarrier() }
+
         for type in BiteModelContainer.userDataModelTypes {
             try _eraseAll(type)
         }
@@ -236,6 +239,9 @@ final class StorageService {
                 userDefaults.removeObject(forKey: key)
             }
         }
+        // Keep the barrier closed while the caller resets profile/auth state,
+        // so SwiftUI cancels the old account's task before sync can reopen.
+        try finalizeBoundary()
     }
 
     private func _eraseAll<T: PersistentModel>(_ type: T.Type) throws {

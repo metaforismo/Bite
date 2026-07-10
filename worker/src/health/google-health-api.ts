@@ -1,0 +1,130 @@
+import { z } from "zod";
+import type { Env } from "../types";
+import { forceRefreshGoogleAccessToken, getValidGoogleAccessToken } from "../oauth/google-health-token-store";
+
+const API_ORIGIN = "https://health.googleapis.com";
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const ResponseSchema = z.object({
+  dataPoints: z.array(z.unknown()).max(10_000).default([]),
+  nextPageToken: z.string().max(8_192).optional(),
+}).passthrough();
+
+export const GOOGLE_HEALTH_SYNC_DATA_TYPES = ["steps", "heart-rate", "weight", "body-fat"] as const;
+export type GoogleHealthSyncDataType = (typeof GOOGLE_HEALTH_SYNC_DATA_TYPES)[number];
+
+const fieldByType: Record<GoogleHealthSyncDataType, string> = {
+  steps: "steps.interval.start_time",
+  "heart-rate": "heart_rate.sample_time.physical_time",
+  weight: "weight.sample_time.physical_time",
+  "body-fat": "body_fat.sample_time.physical_time",
+};
+
+export interface GoogleHealthPage {
+  dataPoints: unknown[];
+  nextPageToken: string | null;
+}
+
+export class GoogleHealthApiError extends Error {
+  constructor(
+    public readonly code: "unauthorized" | "permission_denied" | "rate_limited" | "transient" | "invalid_response",
+    public readonly retryable: boolean,
+    public readonly retryAfterMs: number | null = null
+  ) {
+    super(code);
+    this.name = "GoogleHealthApiError";
+  }
+}
+
+type Fetcher = typeof fetch;
+type Sleeper = (milliseconds: number) => Promise<void>;
+let dataFetch: Fetcher = fetch;
+let sleep: Sleeper = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+let random: () => number = Math.random;
+
+export function __setGoogleHealthDataTransportForTests(
+  fetcher: Fetcher | null,
+  sleeper?: Sleeper | null,
+  randomizer?: (() => number) | null
+): void {
+  dataFetch = fetcher ?? fetch;
+  sleep = sleeper ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  random = randomizer ?? Math.random;
+}
+
+export async function fetchGoogleHealthPage(
+  env: Env,
+  uid: string,
+  input: {
+    dataType: GoogleHealthSyncDataType;
+    windowStartAt: number;
+    windowEndAt: number;
+    pageToken: string | null;
+    pageSize?: number;
+  }
+): Promise<GoogleHealthPage> {
+  if (!Number.isInteger(input.windowStartAt) || !Number.isInteger(input.windowEndAt) || input.windowEndAt <= input.windowStartAt) {
+    throw new GoogleHealthApiError("invalid_response", false);
+  }
+  const accessToken = await getValidGoogleAccessToken(env, uid);
+  let forcedRefreshUsed = false;
+  let token = accessToken;
+  let lastRetryAfter: number | null = null;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const response = await dataFetch(buildListUrl(input), {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (response?.status === 401 && !forcedRefreshUsed) {
+      token = await forceRefreshGoogleAccessToken(env, uid);
+      forcedRefreshUsed = true;
+      continue;
+    }
+    if (response?.ok) {
+      const decoded = ResponseSchema.safeParse(await response.json().catch(() => null));
+      if (!decoded.success) throw new GoogleHealthApiError("invalid_response", false);
+      return { dataPoints: decoded.data.dataPoints, nextPageToken: decoded.data.nextPageToken || null };
+    }
+    if (response?.status === 401) throw new GoogleHealthApiError("unauthorized", false);
+    if (response?.status === 403) throw new GoogleHealthApiError("permission_denied", false);
+    if (response && !RETRYABLE_STATUS.has(response.status)) {
+      throw new GoogleHealthApiError("invalid_response", false);
+    }
+    const retryAfterMs = response ? parseRetryAfter(response.headers.get("Retry-After"), Date.now()) : null;
+    lastRetryAfter = retryAfterMs;
+    if (attempt === 3) {
+      const rateLimited = response?.status === 429;
+      throw new GoogleHealthApiError(rateLimited ? "rate_limited" : "transient", true, retryAfterMs);
+    }
+    const retryCap = Math.min(250 * 2 ** attempt, 2_000);
+    await sleep(retryAfterMs ?? Math.floor(random() * retryCap));
+  }
+  throw new GoogleHealthApiError("transient", true, lastRetryAfter);
+}
+
+function buildListUrl(input: {
+  dataType: GoogleHealthSyncDataType;
+  windowStartAt: number;
+  windowEndAt: number;
+  pageToken: string | null;
+  pageSize?: number;
+}): string {
+  const url = new URL(`/v4/users/me/dataTypes/${input.dataType}/dataPoints`, API_ORIGIN);
+  url.searchParams.set("pageSize", String(Math.min(Math.max(input.pageSize ?? 500, 1), 10_000)));
+  const field = fieldByType[input.dataType];
+  url.searchParams.set(
+    "filter",
+    `${field} >= \"${new Date(input.windowStartAt).toISOString()}\" AND ${field} < \"${new Date(input.windowEndAt).toISOString()}\"`
+  );
+  if (input.pageToken) url.searchParams.set("pageToken", input.pageToken);
+  return url.toString();
+}
+
+function parseRetryAfter(value: string | null, now: number): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1_000, 60_000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.min(Math.max(date - now, 0), 60_000) : null;
+}

@@ -118,6 +118,45 @@ export const googleHealthConnections = sqliteTable("google_health_connections", 
   revocationRequestedAt: integer("revocation_requested_at", { mode: "number" }),
 });
 
+// Durable, resumable fixed-window scans of Google Health v4 raw data. A page
+// token is only valid for the exact same query, so the window bounds remain
+// pinned until the final page has been persisted and reconciled.
+export const googleHealthSyncCheckpoints = sqliteTable("google_health_sync_checkpoints", {
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  dataType: text("data_type").notNull(),
+  highWatermarkAt: integer("high_watermark_at", { mode: "number" }),
+  scanId: text("scan_id"),
+  windowStartAt: integer("window_start_at", { mode: "number" }),
+  windowEndAt: integer("window_end_at", { mode: "number" }),
+  pageToken: text("page_token"),
+  status: text("status").notNull().default("idle"),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "number" }),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  nextAttemptAt: integer("next_attempt_at", { mode: "number" }),
+  nextPollAt: integer("next_poll_at", { mode: "number" }),
+  lastSuccessAt: integer("last_success_at", { mode: "number" }),
+  lastErrorCode: text("last_error_code"),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.firebaseUid, table.dataType] }),
+  index("google_health_sync_due_idx").on(table.status, table.nextAttemptAt, table.nextPollAt),
+  index("google_health_sync_lease_idx").on(table.leaseExpiresAt),
+]);
+
+// Membership accumulated across every page in a fixed-window scan. It is
+// deleted only after the final-page absence reconciliation has completed.
+export const googleHealthSyncSeen = sqliteTable("google_health_sync_seen", {
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  dataType: text("data_type").notNull(),
+  scanId: text("scan_id").notNull(),
+  externalId: text("external_id").notNull(),
+  providerField: text("provider_field").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.firebaseUid, table.dataType, table.scanId, table.externalId, table.providerField] }),
+  index("google_health_sync_seen_scan_idx").on(table.firebaseUid, table.dataType, table.scanId),
+]);
+
 // ---------------------------------------------------------------------------
 // threads
 // ---------------------------------------------------------------------------

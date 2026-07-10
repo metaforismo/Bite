@@ -132,6 +132,74 @@ struct GoogleHealthConnectionTests {
         #expect(model.phase == .connected(connected))
     }
 
+    @MainActor
+    @Test func explicitSyncUsesBackendAndReloadsAuthoritativeStatus() async {
+        let connected = Self.connection(status: .connected)
+        let counter = SyncCounter()
+        let client = GoogleHealthConnectionClient(
+            fetchStatus: { connected },
+            createAuthorizationSession: { Self.authorizationSession() },
+            disconnect: { _ in Self.disconnect(status: .disconnected) },
+            sync: {
+                await counter.increment()
+                return GoogleHealthSyncDTO(
+                    results: [.init(
+                        dataType: "steps", status: "completed", pages: 1,
+                        accepted: 2, duplicates: 0, deleted: 1, errorCode: nil
+                    )],
+                    pagesUsed: 1,
+                    pageBudget: 4
+                )
+            }
+        )
+        let model = GoogleHealthConnectionModel(
+            client: client,
+            authorizer: StubGoogleHealthAuthorizer(outcome: .connected)
+        )
+
+        await model.load()
+        await model.syncNow()
+
+        #expect(await counter.value == 1)
+        #expect(model.phase == .connected(connected))
+        #expect(model.syncMessage?.contains("imported 2 changes") == true)
+        #expect(model.syncMessage?.contains("removed 1 deleted records") == true)
+    }
+
+    @MainActor
+    @Test func refreshDuringSyncCannotLeaveBusyLatchSet() async {
+        let connected = Self.connection(status: .connected)
+        let controlled = ControlledGoogleHealthSync()
+        let client = GoogleHealthConnectionClient(
+            fetchStatus: { connected },
+            createAuthorizationSession: { Self.authorizationSession() },
+            disconnect: { _ in Self.disconnect(status: .disconnected) },
+            sync: { await controlled.next() }
+        )
+        let model = GoogleHealthConnectionModel(
+            client: client,
+            authorizer: StubGoogleHealthAuthorizer(outcome: .connected)
+        )
+        await model.load()
+
+        let sync = Task { await model.syncNow() }
+        await controlled.waitUntilPending()
+        await model.load() // refresh is ignored while the owned sync is active
+        #expect(model.isSyncing)
+        await controlled.resume(with: GoogleHealthSyncDTO(
+            results: [.init(
+                dataType: "steps", status: "completed", pages: 1,
+                accepted: 1, duplicates: 0, deleted: 0, errorCode: nil
+            )],
+            pagesUsed: 1,
+            pageBudget: 4
+        ))
+        await sync.value
+
+        #expect(!model.isSyncing)
+        #expect(model.phase == .connected(connected))
+    }
+
     @Test func connectionDTOUsesEpochMilliseconds() throws {
         let data = Data(#"{"status":"connected","connectedAt":1000,"lastSyncAt":2000,"grantedScopes":[],"missingScopes":[]}"#.utf8)
         let decoder = JSONDecoder()
@@ -263,6 +331,28 @@ private actor StatusSequence {
 
 private enum TestConnectionFailure: Error, Sendable {
     case offline
+}
+
+private actor SyncCounter {
+    private(set) var value = 0
+    func increment() { value += 1 }
+}
+
+private actor ControlledGoogleHealthSync {
+    private var continuation: CheckedContinuation<GoogleHealthSyncDTO, Never>?
+
+    func next() async -> GoogleHealthSyncDTO {
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waitUntilPending() async {
+        while continuation == nil { await Task.yield() }
+    }
+
+    func resume(with response: GoogleHealthSyncDTO) {
+        continuation?.resume(returning: response)
+        continuation = nil
+    }
 }
 
 private actor ThrowingStatusSequence {
