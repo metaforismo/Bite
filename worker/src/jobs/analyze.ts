@@ -32,11 +32,14 @@ const BiomarkerSchema = z.object({
   refLow: z.number().nullable().optional(),
   refHigh: z.number().nullable().optional(),
   status: z.enum(["in_range", "high", "low", "unknown"]).default("unknown"),
+  takenAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  specimenDateEvidence: z.string().min(3).max(200),
 });
 
 const ParseSchema = z.object({
   title: z.string(),
-  takenAt: z.string().optional(),
+  takenAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  hasMultiplePanels: z.boolean().default(false),
   confidence: z.number().min(0).max(1),
   summary: z.string(),
   biomarkers: z.array(BiomarkerSchema),
@@ -68,6 +71,8 @@ Return ONLY a JSON object matching the schema. Be conservative:
 - mark a biomarker "in_range" only if the value sits inside [refLow, refHigh],
 - otherwise "high" or "low" relative to the listed reference range,
 - "unknown" if no reference range is on the document.
+Use YYYY-MM-DD only for dates. Copy a short date label/value into specimenDateEvidence for every biomarker.
+Set hasMultiplePanels=true when results come from more than one specimen date; never merge historical panels.
 Always include the strings "Not a diagnosis" and "Discuss with clinician" in the summary field.`;
 
 export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
@@ -153,7 +158,8 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
         content: `${userMessage}\n\nReturn JSON of shape:\n${JSON.stringify(
           {
             title: "string",
-            takenAt: "ISO date string (optional)",
+            takenAt: "YYYY-MM-DD specimen date (optional only when truly absent)",
+            hasMultiplePanels: "boolean; true if the document contains results from more than one specimen date",
             confidence: "0..1",
             summary: "string with 'Not a diagnosis' and 'Discuss with clinician'",
             biomarkers: [
@@ -165,6 +171,8 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
                 refLow: 0,
                 refHigh: 0,
                 status: "in_range|high|low|unknown",
+                takenAt: "YYYY-MM-DD specimen date for this result",
+                specimenDateEvidence: "short label/value copied from the document",
               },
             ],
           },
@@ -187,14 +195,38 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
     await markFailed(db, uid, labReportId, "schema_mismatch");
     throw new Error("schema_mismatch");
   }
+  const specimen = resolveSingleSpecimenDate(
+    validated.data.hasMultiplePanels,
+    validated.data.takenAt,
+    validated.data.biomarkers
+  );
+  if (!specimen) {
+    await markFailed(db, uid, labReportId, "multiple_lab_panels_not_supported");
+    throw new Error("multiple_lab_panels_not_supported");
+  }
   onThinking?.("Identifying biomarkers", "done", "lab.identify");
 
   // 5. Persist.
   onThinking?.("Saving biomarkers", "running", "lab.save");
+  const specimenTakenAt = parseSpecimenDate(specimen.date, now);
+  if (specimenTakenAt === null) {
+    await markFailed(db, uid, labReportId, "invalid_specimen_date");
+    throw new Error("invalid_specimen_date");
+  }
+  const specimenDateEvidence = specimen.evidence;
+  const specimenDateVerified = !useVisionDirect && verifySpecimenDateEvidence(
+    extractedText,
+    specimen.date,
+    specimenDateEvidence
+  );
+  const persistedTakenAt = specimenDateVerified ? specimenTakenAt : now;
   await db
     .update(labReports)
     .set({
       title: validated.data.title || (args.title ?? "Lab report"),
+      takenAt: persistedTakenAt,
+      specimenDateKnown: specimenDateVerified,
+      specimenDateEvidence: specimenDateVerified ? specimenDateEvidence : null,
       confidence: validated.data.confidence,
       status: "ready",
     })
@@ -212,12 +244,84 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
       refLow: m.refLow ?? null,
       refHigh: m.refHigh ?? null,
       status: m.status,
-      takenAt: now,
+      takenAt: persistedTakenAt,
     });
   }
   onThinking?.("Saving biomarkers", "done", "lab.save");
 
-  return { labReportId, summary: validated.data.summary };
+  const provenanceNote = specimenDateVerified
+    ? ""
+    : " Specimen date was not source-verified, so this report is excluded from Phenotypic Age.";
+  return { labReportId, summary: validated.data.summary + provenanceNote };
+}
+
+export function parseSpecimenDate(value: string | undefined, now: number): number | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = Date.UTC(year, month - 1, day);
+  const parsedDate = new Date(parsed);
+  if (
+    parsedDate.getUTCFullYear() !== year ||
+    parsedDate.getUTCMonth() !== month - 1 ||
+    parsedDate.getUTCDate() !== day
+  ) return null;
+  const minimum = Date.UTC(1900, 0, 1);
+  const maximum = now + 24 * 60 * 60 * 1000;
+  return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+}
+
+export function resolveSingleSpecimenDate(
+  hasMultiplePanels: boolean,
+  topLevelDate: string | undefined,
+  biomarkers: Array<{ takenAt: string; specimenDateEvidence: string }>
+): { date: string; evidence: string } | null {
+  if (hasMultiplePanels || biomarkers.length === 0) return null;
+  const markerDates = new Set(biomarkers.map((marker) => marker.takenAt));
+  if (markerDates.size !== 1) return null;
+  const date = [...markerDates][0];
+  if (topLevelDate !== undefined && topLevelDate !== date) return null;
+  const evidence = [...new Set(
+    biomarkers.map((marker) => marker.specimenDateEvidence.trim()).filter(Boolean)
+  )].join(" | ");
+  return evidence.length >= 3 ? { date, evidence } : null;
+}
+
+export function verifySpecimenDateEvidence(
+  sourceText: string,
+  isoDate: string,
+  joinedEvidence: string
+): boolean {
+  if (!sourceText.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const [yearRaw, monthRaw, dayRaw] = isoDate.split("-");
+  const monthIndex = Number(monthRaw) - 1;
+  const monthNames = [
+    ["jan", "january"], ["feb", "february"], ["mar", "march"],
+    ["apr", "april"], ["may"], ["jun", "june"], ["jul", "july"],
+    ["aug", "august"], ["sep", "sept", "september"],
+    ["oct", "october"], ["nov", "november"], ["dec", "december"],
+  ][monthIndex] ?? [];
+  const source = normalizeEvidenceText(sourceText);
+  const evidenceItems = joinedEvidence.split(" | ").map(normalizeEvidenceText).filter(Boolean);
+  if (evidenceItems.length === 0) return false;
+
+  return evidenceItems.every((evidence) => {
+    if (!source.includes(evidence)) return false;
+    const tokens = new Set(evidence.split(" "));
+    const hasYear = tokens.has(yearRaw);
+    const hasDay = tokens.has(dayRaw) || tokens.has(String(Number(dayRaw)));
+    const hasMonth = tokens.has(monthRaw) ||
+      tokens.has(String(Number(monthRaw))) ||
+      monthNames.some((name) => tokens.has(name));
+    return hasYear && hasMonth && hasDay;
+  });
+}
+
+function normalizeEvidenceText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function scanPdfStrings(bytes: Uint8Array): string {

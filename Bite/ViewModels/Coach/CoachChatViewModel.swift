@@ -204,6 +204,9 @@ final class CoachChatViewModel {
                         } else {
                             modelContext.insert(artifact)
                         }
+                        if payload.type == "phenotypic_age" {
+                            persistPhenotypicAgeSnapshot(payloadData)
+                        }
                         try? modelContext.save()
                     case .error(let message):
                         failActiveTool()
@@ -276,6 +279,64 @@ final class CoachChatViewModel {
             return "Couldn't reach the coach. Check your connection and try again."
         }
         return "Something went wrong. Please try again."
+    }
+
+    /// Keep the Biology tab and the chat artifact on the same source of truth.
+    /// The server remains authoritative; this is a local projection keyed by
+    /// model version, source report, and computation timestamp.
+    private func persistPhenotypicAgeSnapshot(_ data: Data) {
+        struct Payload: Decodable {
+            let value: Double
+            let chronologicalAge: Int
+            let modelId: String
+            let modelVersion: Int
+            let labReportId: String
+            let labTakenAt: Double
+            let computedAt: Double
+            let inputDigest: String
+        }
+        guard let payload = try? JSONDecoder.bite.decode(Payload.self, from: data) else { return }
+        let computedAt = Date(timeIntervalSince1970: payload.computedAt / 1000)
+        let sourceTakenAt = Date(timeIntervalSince1970: payload.labTakenAt / 1000)
+        let snapshots = (try? modelContext.fetch(FetchDescriptor<BiologicalAgeSnapshot>())) ?? []
+        if let existing = snapshots.first(where: {
+            $0.modelId == payload.modelId &&
+            $0.modelVersion == payload.modelVersion &&
+            $0.inputDigest == payload.inputDigest
+        }) {
+            existing.chronologicalAge = payload.chronologicalAge
+            existing.biologicalAge = payload.value
+            existing.sourceTakenAt = sourceTakenAt
+            return
+        }
+        // A corrected DOB or source extraction creates a new digest for the
+        // same immutable specimen. Supersede the local projection so Biology
+        // cannot render two trend points at one collection time; D1 retains
+        // the full audit history.
+        if let superseded = snapshots.first(where: {
+            $0.modelId == payload.modelId &&
+            $0.modelVersion == payload.modelVersion &&
+            $0.sourceLabReportId == payload.labReportId
+        }) {
+            superseded.computedAt = computedAt
+            superseded.chronologicalAge = payload.chronologicalAge
+            superseded.biologicalAge = payload.value
+            superseded.sourceTakenAt = sourceTakenAt
+            superseded.inputDigest = payload.inputDigest
+            return
+        }
+        modelContext.insert(BiologicalAgeSnapshot(
+            computedAt: computedAt,
+            chronologicalAge: payload.chronologicalAge,
+            biologicalAge: payload.value,
+            confidence: 1,
+            breakdown: .empty,
+            modelId: payload.modelId,
+            modelVersion: payload.modelVersion,
+            sourceLabReportId: payload.labReportId,
+            sourceTakenAt: sourceTakenAt,
+            inputDigest: payload.inputDigest
+        ))
     }
 
     private func startToolActivity(_ name: String) {
@@ -363,7 +424,7 @@ final class CoachChatViewModel {
         case "analyzeImpact": return "Analyzing impact"
         case "analyzeImpactByTag": return "Analyzing habit impact"
         case "predict": return "Forecasting metrics"
-        case "computeBiologicalAge": return "Estimating biological age"
+        case "computeBiologicalAge": return "Checking the Phenotypic Age panel"
         case "classifyJournalEntry": return "Tagging the journal entry"
         case "scheduleCheckIn": return "Scheduling a check-in"
         default:

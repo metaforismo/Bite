@@ -15,6 +15,8 @@ struct ArtifactRouterView: View {
             BoxPlotCard(artifact: artifact)
         case "confidence_dial":
             ConfidenceDialCard(artifact: artifact)
+        case "phenotypic_age":
+            PhenotypicAgeArtifactCard(artifact: artifact)
         case "training_plan":
             TrainingPlanCard(artifact: artifact)
         case "workout":

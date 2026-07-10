@@ -471,7 +471,7 @@ export function friendlyToolLabel(name: string): string {
     case "analyzeImpact": return "Analyzing impact";
     case "analyzeImpactByTag": return "Analyzing habit impact";
     case "predict": return "Forecasting metrics";
-    case "computeBiologicalAge": return "Estimating biological age";
+    case "computeBiologicalAge": return "Checking the Phenotypic Age panel";
     case "classifyJournalEntry": return "Tagging the journal entry";
     case "proposeWorkout": return "Designing a workout";
     case "proposePlan": return "Drafting a plan";

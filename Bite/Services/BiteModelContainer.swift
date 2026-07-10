@@ -4,6 +4,7 @@ import SwiftData
 /// Owns the application-wide `ModelContainer` for SwiftData.
 @MainActor
 enum BiteModelContainer {
+    static private(set) var startupErrorDescription: String?
     static let schema = Schema([
         SDUserProfile.self,
         SDFoodEntry.self,
@@ -41,14 +42,15 @@ enum BiteModelContainer {
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
         } catch {
-            let storePath = configuration.url.path
-            for suffix in ["", "-shm", "-wal"] {
-                try? FileManager.default.removeItem(atPath: storePath + suffix)
-            }
+            // Health data must never be erased as an automatic recovery step.
+            // Keep the on-disk store untouched and boot a temporary container
+            // only so the app can present an actionable recovery screen.
+            startupErrorDescription = String(describing: error)
+            let recovery = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
             do {
-                return try ModelContainer(for: schema, configurations: [configuration])
+                return try ModelContainer(for: schema, configurations: [recovery])
             } catch {
-                fatalError("Failed to create ModelContainer after store reset: \(error)")
+                fatalError("Failed to create non-destructive recovery container: \(error)")
             }
         }
     }()

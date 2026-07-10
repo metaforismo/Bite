@@ -8,29 +8,45 @@ struct AgeInputView: View {
         OnboardingScaffold(
             iconSystemName: "calendar",
             iconColor: .biteBlue,
-            title: "How old are you?",
-            subtitle: "Used to estimate your basal metabolic rate."
+            title: "When were you born?",
+            subtitle: "Used for age-based formulas. Bite syncs the calendar date securely so it can calculate your completed age at each measurement."
         ) {
-            OnboardingNumberCard(
-                value: $vm.age,
-                placeholder: "25",
-                unit: "years",
-                allowsDecimal: false,
-                decrement: { adjustAge(by: -1) },
-                increment: { adjustAge(by: 1) }
-            )
+            VStack(spacing: 8) {
+                DatePicker(
+                    "Date of birth",
+                    selection: $vm.dateOfBirth,
+                    in: allowedBirthDates,
+                    displayedComponents: .date
+                )
+                .datePickerStyle(.wheel)
+                .labelsHidden()
+                .onChange(of: vm.dateOfBirth) { _, _ in updateAge() }
+
+                Text("\(calculatedAge) years old")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.biteInkMuted)
+            }
         } primaryAction: {
+            updateAge()
             onContinue()
         }
+        .onAppear { updateAge() }
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private func adjustAge(by amount: Int) {
-        let current = Int(vm.age) ?? 25
-        let newValue = max(16, min(100, current + amount))
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-            vm.age = "\(newValue)"
-        }
+    private var allowedBirthDates: ClosedRange<Date> {
+        let calendar = Calendar.current
+        let oldest = calendar.date(byAdding: .year, value: -100, to: Date()) ?? .distantPast
+        let youngest = calendar.date(byAdding: .year, value: -20, to: Date()) ?? Date()
+        return oldest...youngest
+    }
+
+    private var calculatedAge: Int {
+        Calendar.current.dateComponents([.year], from: vm.dateOfBirth, to: Date()).year ?? 0
+    }
+
+    private func updateAge() {
+        vm.age = "\(calculatedAge)"
     }
 }
 

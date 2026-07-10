@@ -16,7 +16,7 @@ Most health apps show you charts and wait. Bite is built around the opposite ide
 * **Long term memory.** After every conversation turn, a background pass extracts stable facts about you (goals, preferences, barriers), deduplicates them against existing memories with embeddings, and feeds them back as context in future conversations.
 * **Scheduled check ins.** The agent can schedule recurring questions ("ask me about sleep at 22:00") that become local alarms on the phone.
 * **Lab report understanding.** Upload a PDF or photo of blood work. The pipeline extracts structured biomarkers, stores them encrypted with a per user key, and the coach reasons about them in chat.
-* **Biological age.** An estimate computed from biomarkers and habits, with a per factor breakdown.
+* **Clinical Phenotypic Age.** Implements the published Levine 2018 equation only when age at collection and all nine required blood biomarkers are present in one dated lab panel. Wearable and lifestyle data are not converted into years.
 * **Impact analysis.** Correlates journal tags (alcohol, late meals, stress) with sleep and recovery data from HealthKit, so the coach can say what is actually affecting you.
 * **Widgets and Live Activities.** Home Screen widgets for macros, hydration and energy, plus a workout Live Activity on the lock screen and Dynamic Island.
 
@@ -31,7 +31,7 @@ The agent loop is tool based: the model never writes to the database directly. E
 
 Model routing goes through OpenRouter (`worker/src/llm/router.ts`), so the stack is provider agnostic. Defaults use OpenAI models: GPT 5.5 for reasoning, GPT 5.4 for vision and structured extraction, GPT 5.4 mini for fast cheap passes, and `text-embedding-3-small` for memory embeddings.
 
-A deeper walkthrough of the agent loop, memory, and the lab pipeline is in [`docs/architecture.md`](docs/architecture.md).
+A deeper walkthrough of the agent loop, memory, and the lab pipeline is in [`docs/architecture.md`](docs/architecture.md). The source-aware Apple Health + Google Health/Fitbit plan and the boundary between Phenotypic Age and wearable Healthspan Trend are documented in [`docs/healthspan-google-health.md`](docs/healthspan-google-health.md).
 
 ## Repository layout
 

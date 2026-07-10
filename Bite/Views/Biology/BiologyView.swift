@@ -12,6 +12,24 @@ struct BiologyView: View {
     @State private var sleepHours: Double?
     @State private var steps: Int = 0
 
+    private var phenotypicHistory: [BiologicalAgeSnapshot] {
+        let eligible = bioAgeHistory.filter {
+            $0.modelId == "levine-clinical-phenoage" && $0.modelVersion == 1
+        }
+        var latestBySpecimen: [String: BiologicalAgeSnapshot] = [:]
+        for snapshot in eligible {
+            let key = snapshot.sourceLabReportId ??
+                String((snapshot.sourceTakenAt ?? snapshot.computedAt).timeIntervalSince1970)
+            if let existing = latestBySpecimen[key], existing.computedAt >= snapshot.computedAt {
+                continue
+            }
+            latestBySpecimen[key] = snapshot
+        }
+        return latestBySpecimen.values.sorted {
+            ($0.sourceTakenAt ?? $0.computedAt) < ($1.sourceTakenAt ?? $1.computedAt)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -19,12 +37,12 @@ struct BiologyView: View {
                 Group {
                     header
                     BiologicalAgeCard(onRefresh: refreshBioAge)
-                        .askCoachContext("Explain my biological age estimate and the biggest drivers.")
+                        .askCoachContext("Explain my clinical Phenotypic Age result, its required inputs, and its limits.")
                     systemsMonitor
-                    if bioAgeHistory.count >= 2 {
+                    if phenotypicHistory.count >= 2 {
                         bioAgeTrend
                     }
-                    BioAgeBreakdownList()
+                    healthspanFoundation
                     if !biomarkers.isEmpty {
                         biomarkerSummaryStrip
                         bioAgeOrbit
@@ -176,7 +194,7 @@ struct BiologyView: View {
     /// computed age is trending toward or away from chronological.
     private var bioAgeTrend: some View {
         let cutoff = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
-        let filtered = bioAgeHistory.filter { $0.computedAt >= cutoff }
+        let filtered = phenotypicHistory.filter { ($0.sourceTakenAt ?? $0.computedAt) >= cutoff }
         let values = filtered.map(\.biologicalAge)
         let chrono = Double(filtered.last?.chronologicalAge ?? 0)
         let delta = values.last.map { chrono - $0 } ?? 0
@@ -184,7 +202,7 @@ struct BiologyView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("90-DAY TREND")
+                    Text("PHENOTYPIC AGE TREND")
                         .font(.system(size: 10, weight: .bold))
                         .tracking(0.4)
                         .foregroundStyle(.biteInkFaint)
@@ -193,7 +211,7 @@ struct BiologyView: View {
                             .font(.system(size: 22, weight: .heavy))
                             .foregroundStyle(delta >= 0 ? .biteRingRecovery : .biteRed)
                             .monospacedDigit()
-                        Text(delta >= 0 ? "younger than chrono" : "older than chrono")
+                        Text(delta >= 0 ? "lower than chronological" : "higher than chronological")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.biteInkMuted)
                     }
@@ -215,14 +233,64 @@ struct BiologyView: View {
                 .font(.system(size: 30, weight: .heavy))
                 .tracking(-1)
                 .foregroundStyle(.biteInk)
-            Text("Biomarkers extracted from your labs")
+            Text("Clinical biomarkers and wearable healthspan signals")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.biteInkMuted)
         }
     }
 
     private func refreshBioAge() {
-        router.openChat(prefill: "Compute my biological age from my latest labs, sleep, activity, and nutrition data.")
+        router.openChat(prefill: "Check whether my latest lab report contains the complete Levine Phenotypic Age panel. Do not substitute wearable data for missing labs.")
+    }
+
+    private var healthspanFoundation: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("HEALTHSPAN TREND")
+                        .font(.system(size: 10, weight: .heavy))
+                        .tracking(0.6)
+                        .foregroundStyle(.biteInkFaint)
+                    Text("Not enabled yet")
+                        .font(.system(size: 17, weight: .heavy))
+                        .foregroundStyle(.biteInk)
+                }
+                Spacer()
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.biteRingRecovery)
+                    .frame(width: 36, height: 36)
+                    .background(.biteRingRecovery.opacity(0.12), in: Circle())
+            }
+
+            Text("Bite will enable this only after the source-aware baseline and validation pipeline is complete. Wearable signals will not be converted into biological years.")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.biteInkMuted)
+
+            HStack(spacing: 8) {
+                signalBadge("Sleep", available: sleepHours != nil)
+                signalBadge("Activity", available: steps > 0)
+                signalBadge("Cardio", available: false)
+            }
+        }
+        .padding(16)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous).stroke(Color.black.opacity(0.04), lineWidth: 1))
+        .biteShadow(.raised)
+    }
+
+    private func signalBadge(_ title: String, available: Bool) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(available ? Color.biteRingRecovery : Color.biteInkFaint)
+                .frame(width: 6, height: 6)
+            Text(available ? title : "\(title) missing")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(available ? .biteInk : .biteInkMuted)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(Color.black.opacity(0.035), in: Capsule())
     }
 
     private var emptyState: some View {

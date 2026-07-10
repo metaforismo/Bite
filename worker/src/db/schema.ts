@@ -131,6 +131,8 @@ export const labReports = sqliteTable("lab_reports", {
   fileId: text("file_id"),
   title: text("title").notNull(),
   takenAt: integer("taken_at", { mode: "number" }).notNull(),
+  specimenDateKnown: integer("specimen_date_known", { mode: "boolean" }).notNull().default(false),
+  specimenDateEvidence: text("specimen_date_evidence"),
   sourceUrl: text("source_url"),
   confidence: real("confidence"),
   // Pipeline status: 'pending' | 'extracting' | 'parsing' | 'ready' | 'failed'
@@ -325,6 +327,10 @@ export const bioAgeSnapshots = sqliteTable("bio_age_snapshots", {
   biologicalAge: real("biological_age").notNull(),
   confidence: real("confidence").notNull(),
   breakdownJSON: text("breakdown_json").notNull(),
+  modelId: text("model_id").notNull().default("legacy-heuristic-v0"),
+  modelVersion: integer("model_version").notNull().default(0),
+  sourceLabReportId: text("source_lab_report_id"),
+  inputDigest: text("input_digest"),
 });
 
 // ---------------------------------------------------------------------------

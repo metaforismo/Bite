@@ -32,13 +32,11 @@ pnpm db:migrate:local
 pnpm db:migrate:remote
 ```
 
-When you change `src/db/schema.ts`, run:
-
-```sh
-pnpm db:generate
-```
-
-…then commit the new file in `drizzle/` and apply it.
+When you change `src/db/schema.ts`, author and review the matching SQL file in
+`migrations/`. Then run `pnpm db:migrate:check`; it verifies both a fresh D1
+and the documented pre-consolidation adoption path. Existing remote databases
+must follow [`docs/d1-migration-adoption.md`](../docs/d1-migration-adoption.md)
+before the first consolidated migration run.
 
 ## Set secrets
 

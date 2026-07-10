@@ -19,7 +19,9 @@ struct BiteApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if isLoading {
+                if BiteModelContainer.startupErrorDescription != nil {
+                    dataStoreRecoveryScreen
+                } else if isLoading {
                     launchScreen
                         .ignoresSafeArea()
                 } else if !userProfile.hasCompletedOnboarding {
@@ -110,5 +112,30 @@ struct BiteApp: App {
                     .foregroundStyle(.primary)
             }
         }
+    }
+
+    private var dataStoreRecoveryScreen: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text("Bite couldn't open your health data")
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            Text("Your local data has not been deleted. Close Bite and try again after updating the app. If the issue continues, contact support before reinstalling.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let detail = BiteModelContainer.startupErrorDescription {
+                Text(detail)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(5)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.biteBackground)
     }
 }

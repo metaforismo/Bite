@@ -16,6 +16,10 @@ import {
   foodEntries,
   journalTags,
 } from "../db/schema";
+import {
+  PHENOTYPIC_AGE_MODEL_ID,
+  PHENOTYPIC_AGE_MODEL_VERSION,
+} from "../health/phenotypic-age";
 import type { AppBindings } from "../types";
 
 const v2 = new Hono<AppBindings>();
@@ -98,8 +102,8 @@ v2.get("/today", async (c) => {
 });
 
 /**
- * GET /v1/bio-age — return the most recent bio-age snapshot. Use POST
- * /v1/bio-age/refresh to force a recompute.
+ * GET /v1/bio-age — return the most recent eligible Phenotypic Age snapshot.
+ * Computation is performed by the versioned coach tool.
  */
 v2.get("/bio-age", async (c) => {
   const uid = c.get("uid");
@@ -108,23 +112,36 @@ v2.get("/bio-age", async (c) => {
   const rows = await db
     .select()
     .from(bioAgeSnapshots)
-    .where(eq(bioAgeSnapshots.firebaseUid, uid))
+    .where(
+      and(
+        eq(bioAgeSnapshots.firebaseUid, uid),
+        eq(bioAgeSnapshots.modelId, PHENOTYPIC_AGE_MODEL_ID),
+        eq(bioAgeSnapshots.modelVersion, PHENOTYPIC_AGE_MODEL_VERSION)
+      )
+    )
     .orderBy(desc(bioAgeSnapshots.computedAt))
     .limit(1);
 
   if (rows.length === 0) {
-    return c.json({ ready: false }, 200);
+    return c.json({ contractVersion: 2, ready: false }, 200);
   }
 
   const r = rows[0];
   let breakdown: unknown = {};
   try { breakdown = JSON.parse(r.breakdownJSON); } catch { breakdown = {}; }
   return c.json({
+    contractVersion: 2,
     ready: true,
+    modelId: r.modelId,
+    modelVersion: r.modelVersion,
+    label: "Phenotypic age",
     computedAt: r.computedAt,
     chronologicalAge: r.chronologicalAge,
     biologicalAge: r.biologicalAge,
-    confidence: r.confidence,
+    // Coverage means all nine published inputs are present. It is not a
+    // clinical-confidence or certainty score.
+    dataCoverage: 1,
+    sourceLabReportId: r.sourceLabReportId,
     breakdown,
   });
 });

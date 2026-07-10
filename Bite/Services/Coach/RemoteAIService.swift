@@ -62,16 +62,19 @@ final class RemoteAIService {
         return envelope.threads
     }
 
-    private var profileSyncedThisSession = false
+    private var lastSyncedProfile: UserProfile?
 
     /// Best-effort: pushes the local profile to the worker once per session so
     /// the coach system prompt can personalize (name, units, goals).
     func syncProfileIfNeeded(_ profile: UserProfile) async {
-        guard !profileSyncedThisSession else { return }
+        guard lastSyncedProfile != profile else { return }
         struct Payload: Encodable {
             let name: String?
             let gender: String?
             let age: Int?
+            /// Calendar date only. A timestamp can shift the birthday across
+            /// time zones and would be more precise than the model needs.
+            let dateOfBirth: String?
             let heightCm: Double?
             let weightKg: Double?
             let targetWeightKg: Double?
@@ -91,6 +94,7 @@ final class RemoteAIService {
             name: profile.name.isEmpty ? nil : profile.name,
             gender: profile.gender?.displayName,
             age: profile.age,
+            dateOfBirth: profile.dateOfBirth.flatMap(Self.calendarDateString),
             heightCm: profile.heightCm,
             weightKg: profile.weightKg,
             targetWeightKg: profile.targetWeightKg,
@@ -106,10 +110,18 @@ final class RemoteAIService {
         )
         do {
             let _: Resp = try await api.patch("/v1/users/me", body: Body(profile: payload))
-            profileSyncedThisSession = true
+            lastSyncedProfile = profile
         } catch {
             // Non-fatal — the chat still works, just less personalized.
         }
+    }
+
+    static func calendarDateString(_ date: Date) -> String? {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year, let month = components.month, let day = components.day else {
+            return nil
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
     /// Sends a user message in `threadId`, streaming back typed events.
