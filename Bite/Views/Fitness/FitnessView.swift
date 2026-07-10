@@ -10,7 +10,7 @@ struct FitnessView: View {
     private var sessions: [SDStrengthSession]
 
     /// Sessions that actually logged work — at least one completed set.
-    /// Readiness and weekly counts ignore empty shells.
+    /// Training-load summaries ignore empty shells.
     private var loggedSessions: [SDStrengthSession] {
         sessions.filter { session in session.sets.contains { $0.completedAt != nil } }
     }
@@ -21,7 +21,7 @@ struct FitnessView: View {
                 BiteTopBar(onBack: nil) { EmptyView() }
                 Group {
                     header
-                    readinessPanel
+                    trainingLoadPanel
                     if !loggedSessions.isEmpty {
                         densityStrip
                     }
@@ -135,7 +135,7 @@ struct FitnessView: View {
         }
     }
 
-    private var readinessPanel: some View {
+    private var trainingLoadPanel: some View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let weekStart = cal.date(byAdding: .day, value: -6, to: today) ?? today
@@ -146,36 +146,29 @@ struct FitnessView: View {
         let totalVolume = recent.reduce(0.0) { acc, session in
             acc + session.sets.reduce(0.0) { $0 + ($1.weightLb * Double($1.reps)) }
         }
-        let readiness = loggedSessions.isEmpty ? nil : min(96, 58 + completedSets * 3)
-        let recommendation = loggedSessions.isEmpty ? "Build a baseline" : (completedSets >= 18 ? "Bias recovery today" : "Strength window open")
-
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("TRAINING READINESS")
+                    Text("RECENT TRAINING LOAD")
                         .font(.system(size: 10, weight: .heavy))
                         .tracking(0.6)
                         .foregroundStyle(.biteInkFaint)
-                    Text(recommendation)
+                    Text(loggedSessions.isEmpty ? "Build a baseline" : "Last 7 days")
                         .font(.system(size: 17, weight: .heavy))
                         .foregroundStyle(.biteInk)
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(readiness.map { "\($0)" } ?? "--")
-                        .font(.system(size: 32, weight: .heavy, design: .rounded))
-                        .foregroundStyle(readiness == nil ? .biteInkFaint : .biteRingRecovery)
-                        .monospacedDigit()
-                    Text("score")
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(.biteInkFaint)
-                }
+                Image(systemName: "chart.bar.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.biteRingRecovery)
+                    .frame(width: 40, height: 40)
+                    .background(.biteRingRecovery.opacity(0.12), in: Circle())
             }
 
             HStack(spacing: 10) {
                 FitnessSignalTile(title: "Load", value: "\(completedSets)", unit: "sets", tint: .biteRed)
                 FitnessSignalTile(title: "Volume", value: "\(Int(totalVolume))", unit: "lb", tint: .biteInk)
-                FitnessSignalTile(title: "Target", value: loggedSessions.isEmpty ? "Base" : (completedSets >= 18 ? "Low" : "Mod"), unit: "strain", tint: .biteCarbs)
+                FitnessSignalTile(title: "Sessions", value: "\(recent.count)", unit: "logged", tint: .biteCarbs)
             }
 
             Button {
@@ -183,7 +176,7 @@ struct FitnessView: View {
             } label: {
                 HStack {
                     Image(systemName: "wand.and.stars")
-                    Text("Generate recovery-aware workout")
+                    Text("Build a workout from my context")
                     Spacer()
                     Image(systemName: "chevron.right")
                 }

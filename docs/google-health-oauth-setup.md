@@ -116,7 +116,8 @@ Before merging the integration stack into a release branch, record evidence of:
 - partial-scope denial shown as limited coverage;
 - disconnect, remote grant revocation, and local imported-data deletion;
 - reconnect after `invalid_grant` with a newly issued refresh token;
-- a Fitbit Air sync reaching Google and then Bite's PR 6 backfill pipeline.
+- a supported Fitbit record reaching Google and then Bite's PR 6 backfill
+  pipeline, with its actual device/app provenance retained.
 
 Projects in Testing require allowlisted users and normally issue refresh tokens
 that expire after seven days. Unverified apps are capped at 100 users. Public

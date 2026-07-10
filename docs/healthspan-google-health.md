@@ -29,13 +29,13 @@ Bite exposes three separate concepts:
 True DunedinPACE is a DNA-methylation assay. Bite may import a certified lab
 result in the future, but it will not recreate DunedinPACE from wearable data.
 
-## Google Fitbit Air and API choice
+## Fitbit device and API choice
 
-Google Fitbit Air is a screenless Fitbit tracker with optical heart rate, a
-3-axis accelerometer, SpO2, and skin-temperature sensing. Bite should use
-the cloud-based **Google Health API v4** on iOS. Google describes it as the next
-generation of the Fitbit Web API on Google OAuth 2.0; Health Connect is a
-different Android-only on-device platform.
+Bite uses the cloud-based **Google Health API v4** on iOS for data that a
+user's Fitbit account has synced to Google. The current authorization does not
+request settings access or call `pairedDevices`, so Bite cannot yet verify a
+specific wearable model or claim a direct connection to a device marketed as
+“Fitbit Air.” Health Connect is a separate Android on-device platform.
 
 The [official Google Health data-type index](https://developers.google.com/health/data-types?hl=en)
 currently exposes the ingredients Bite needs: heart rate, resting heart rate,
@@ -52,7 +52,9 @@ clearly named, versioned Bite metrics from the exposed observations.
 ## Source-aware observation contract
 
 The Worker now implements this boundary in `health_observations` and the
-authenticated `POST /v1/health-observations` batch endpoint. Revisions are
+authenticated `POST /v1/health-observations` Apple batch endpoint. Google
+provider rows are accepted only from the server-side Google sync pipeline, so
+an authenticated client cannot spoof Fitbit provenance. Revisions are
 immutable and idempotent by provider/external ID/provider field/revision, so
 one Google v4 data point can preserve multiple canonical facts. Reusing a fact
 revision with different content is a conflict, not an overwrite. Daily reconciliation
@@ -101,15 +103,31 @@ The first version should show domain trends before any composite score:
 - metabolic/body: consistent weight/body-fat trend; nutrition and onboarding
   remain explanatory context, not invented biomarkers.
 
-Require a 28–42 day personal baseline, at least 14 valid days before any
-provisional output, at least 70% expected coverage per domain, and at least
-three eligible domains for a composite. Acute illness, pregnancy/postpartum,
-major surgery, medication changes, arrhythmia/pacemaker, travel, shift-work
-transitions, and device transitions must suppress or qualify interpretation.
+A future composite or aging model requires prospective validation and explicit
+handling for acute illness, pregnancy/postpartum, major surgery, medication
+changes, arrhythmia/pacemaker, travel, shift-work transitions, and device
+transitions. Those conditions are not inferred by the current endpoint, so it
+does not emit a composite or aging estimate.
 
-Every result stores model ID/version, input digest, evidence IDs, source mix,
-coverage, exclusions, and computation time. Re-running the same version on the
-same input digest must reproduce the same output.
+The current result stores model ID/version, canonical input digest, source mix,
+coverage, exclusions, evidence counts, and per-series digests. Re-running with
+the same model version, canonical inputs, and `asOf` computation context must
+reproduce the same output.
+
+The Worker exposes the first read-only foundation at
+`GET /v1/health-trends/eligibility`. `healthspan-trend-v1` never emits a
+composite, biological age, pace-of-aging value, or Recovery score. It reports
+strict provider/source/protocol/device/algorithm series and auditable window
+bounds. Early calibration requires 28 valid baseline days in the 42 calendar
+days before a 14-day current window with at least 10 valid days. Established
+state requires at least 20 valid days in each of two adjacent 28-day windows.
+Medians are compared with MAD dispersion and IQR fallback. Skewed non-negative
+activity measures use `log1p` only for the robust comparison; the response also
+keeps raw-unit medians and changes for auditability. Data older than 36 hours is
+warned; older than 72 hours suppresses the trend. The data-quality score is not
+clinical confidence. Latest revisions, tombstones, missing values, true zero,
+overlap, source conflicts, coverage, input digests, and evidence counts remain
+visible in the response.
 
 ## Google connection sequence
 
@@ -126,9 +144,9 @@ account, deployed HTTPS callback, and iOS Firebase authentication.
    in context.
 4. Store refresh tokens encrypted, support revoke/disconnect/delete, and map
    the account to Google's health user ID.
-5. Backfill a bounded window with resumable pagination, then use signed
-   webhooks plus a repair scan. Webhooks enqueue idempotent interval fetches;
-   they do not contain the measurements themselves.
+5. Backfill a bounded window with resumable pagination and continue it with a
+   fair repair cron. Webhooks may later reduce latency, but are not part of the
+   current implementation and cannot replace scheduled repair scans.
 6. Reconcile `google-wearables` data against Apple observations with
    metric-specific source rules and expose source/freshness/conflicts in UI.
 
@@ -147,17 +165,17 @@ or treats disease; slows aging; adds years of life; or is an accurate
 biological-age test without prospective validation and appropriate regulatory
 review.
 
-## Focused delivery sequence
+## Seven-PR delivery sequence
 
-- PR A: secure file ingestion and privacy lifecycle.
-- PR B: this scientific boundary plus clinical Phenotypic Age.
-- PR C: source-neutral observations and fail-closed daily reconciliation
-  (implemented); local-to-worker sync remains next.
-- PR D: Google OAuth, encrypted tokens, disconnect/delete, and connection UI
-  (implemented in code; live Google staging acceptance remains a release gate).
-- PR E: backfill, webhooks, reconciliation, and data-quality UI.
-- PR F: Daily Recovery with baseline/exclusion tests.
-- PR G: silent-mode validation, then Healthspan Trend domain UI.
-- PR H: research direct live-workout HR only if Google documents and permits a
-  compatible Fitbit Air Bluetooth profile; do not present it as available
-  before validation on physical hardware.
+1. Secure encrypted health ingestion and privacy lifecycle.
+2. Published Clinical Phenotypic Age with strict panel eligibility.
+3. Worker dependency and deployment hardening.
+4. Source-aware immutable health observations.
+5. Secure Google Health OAuth and iOS connection lifecycle.
+6. Resumable Google Health backfill plus richer Apple Health sync.
+7. Deterministic domain-only Healthspan Trend, honest Recovery/data-quality
+   states, UI performance cleanup, and final privacy/verification pass.
+
+Direct live-workout heart rate and device-specific capability claims remain a
+separate research track. They must not appear as available until Google
+documents a permitted interface and it is validated on physical hardware.

@@ -4,12 +4,13 @@ import { app } from "../src/index";
 import { __setTestVerifier } from "../src/middleware/auth";
 
 const uid = "observation-route-test";
+const otherUID = "observation-route-other-user";
 const observation = {
-  provider: "google_health",
-  sourceFamily: "google_wearables",
-  sourceOriginId: "fitbit-air-device-1",
-  sourceApp: "Google Health",
-  deviceModel: "Google Fitbit Air",
+  provider: "apple_health",
+  sourceFamily: "apple_health",
+  sourceOriginId: "apple-watch-device-1",
+  sourceApp: "Apple Health",
+  deviceModel: "Apple Watch",
   recordingMethod: "passive",
   providerField: "steps",
   measurementProtocol: "provider_daily_total",
@@ -51,10 +52,27 @@ afterEach(async () => {
   __setTestVerifier(null);
   const db = (env as unknown as { DB: D1Database }).DB;
   await db.prepare("DELETE FROM health_observations WHERE firebase_uid = ?").bind(uid).run();
+  await db.prepare("DELETE FROM health_observations WHERE firebase_uid = ?").bind(otherUID).run();
   await db.prepare("DELETE FROM users WHERE firebase_uid = ?").bind(uid).run();
+  await db.prepare("DELETE FROM users WHERE firebase_uid = ?").bind(otherUID).run();
 });
 
 describe("POST /v1/health-observations", () => {
+  it("rejects an oversized body before JSON parsing", async () => {
+    __setTestVerifier(async () => ({ uid }));
+    const response = await app.fetch(new Request("https://bite.test/v1/health-observations", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test",
+        "Content-Type": "application/json",
+        "Content-Length": String(1024 * 1024 + 1),
+      },
+      body: JSON.stringify({ observations: [observation] }),
+    }), env as unknown as Record<string, unknown>);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "request_body_too_large" });
+  });
+
   it("is idempotent and rejects same-revision payload conflicts", async () => {
     __setTestVerifier(async () => ({ uid }));
     const send = (item: unknown) => app.fetch(new Request("https://bite.test/v1/health-observations", {
@@ -88,11 +106,11 @@ describe("POST /v1/health-observations", () => {
     expect(await response.json()).toMatchObject({ accepted: 2, invalid: 1, conflicts: 0 });
   });
 
-  it("accepts multiple v4 HRV facts from one Google data point", async () => {
+  it("rejects client-supplied Google facts because that provider is server-managed", async () => {
     __setTestVerifier(async () => ({ uid }));
     const sampleStart = Date.parse("2026-07-09T10:00:00Z");
     const shared = {
-      ...observation,
+      ...observation, provider: "google_health", sourceFamily: "google_wearables",
       externalId: "users/u/dataTypes/heart-rate-variability/dataPoints/abc",
       statistic: "sample", granularity: "sample",
       physicalStartAt: sampleStart, physicalEndAt: sampleStart,
@@ -116,6 +134,52 @@ describe("POST /v1/health-observations", () => {
         },
       ] }),
     }), env as unknown as Record<string, unknown>);
-    expect(await response.json()).toMatchObject({ accepted: 2, conflicts: 0, invalid: 0 });
+    expect(await response.json()).toMatchObject({ accepted: 0, conflicts: 0, invalid: 2 });
+  });
+
+  it("exports only the authenticated user's observations with stable bounded pagination", async () => {
+    const ingestAs = (authenticatedUID: string, observations: unknown[]) => {
+      __setTestVerifier(async () => ({ uid: authenticatedUID }));
+      return app.fetch(new Request("https://bite.test/v1/health-observations", {
+        method: "POST",
+        headers: { Authorization: "Bearer test", "Content-Type": "application/json" },
+        body: JSON.stringify({ observations }),
+      }), env as unknown as Record<string, unknown>);
+    };
+    const otherIngest = await ingestAs(otherUID, [{ ...observation, externalId: "other-user-steps" }]);
+    expect(await otherIngest.json()).toMatchObject({ accepted: 1 });
+    const ingest = await ingestAs(uid, [
+      observation,
+      { ...observation, externalId: "apple-steps-second" },
+    ]);
+    expect(await ingest.json()).toMatchObject({ accepted: 2 });
+    __setTestVerifier(async () => ({ uid }));
+
+    const first = await app.fetch(new Request("https://bite.test/v1/health-observations/export?limit=1", {
+      headers: { Authorization: "Bearer test" },
+    }), env as unknown as Record<string, unknown>);
+    expect(first.headers.get("cache-control")).toBe("private, no-store");
+    const firstBody = await first.json() as any;
+    expect(firstBody.observations).toHaveLength(1);
+    expect(firstBody.nextCursor).not.toBeNull();
+    expect(firstBody.observations[0].qualityFlags).toEqual([]);
+    expect(firstBody.observations[0].qualityFlagsJSON).toBeUndefined();
+    expect(firstBody.observations[0].externalId).not.toBe("other-user-steps");
+
+    const next = new URL("https://bite.test/v1/health-observations/export");
+    next.searchParams.set("limit", "1");
+    next.searchParams.set("afterIngestedAt", String(firstBody.nextCursor.afterIngestedAt));
+    next.searchParams.set("afterId", firstBody.nextCursor.afterId);
+    const second = await app.fetch(new Request(next, { headers: { Authorization: "Bearer test" } }), env as unknown as Record<string, unknown>);
+    const secondBody = await second.json() as any;
+    expect(secondBody.observations).toHaveLength(1);
+    expect(secondBody.observations[0].id).not.toBe(firstBody.observations[0].id);
+    expect(secondBody.observations[0].externalId).not.toBe("other-user-steps");
+    expect(secondBody.nextCursor).toBeNull();
+
+    const malformed = await app.fetch(new Request("https://bite.test/v1/health-observations/export?afterIngestedAt=1", {
+      headers: { Authorization: "Bearer test" },
+    }), env as unknown as Record<string, unknown>);
+    expect(malformed.status).toBe(400);
   });
 });

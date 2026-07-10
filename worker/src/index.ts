@@ -11,6 +11,7 @@ import filesRoute from "./routes/files";
 import v2Route from "./routes/v2";
 import healthObservationsRoute from "./routes/health-observations";
 import googleHealthSyncRoute from "./routes/google-health-sync";
+import healthTrendsRoute from "./routes/health-trends";
 import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
 import {
   googleHealthAuthenticatedRoutes,
@@ -72,6 +73,7 @@ v1.route("/", v2Route);
 v1.route("/", healthObservationsRoute);
 v1.route("/", googleHealthAuthenticatedRoutes);
 v1.route("/", googleHealthSyncRoute);
+v1.route("/", healthTrendsRoute);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.

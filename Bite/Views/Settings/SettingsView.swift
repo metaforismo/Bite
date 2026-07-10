@@ -313,10 +313,10 @@ struct SettingsView: View {
 
             Section {
                 Button {
-                    exportData = vm.exportData()
+                    exportData = vm.exportProfileAndNutritionData()
                     showExportShare = true
                 } label: {
-                    Label("Export data", systemImage: "square.and.arrow.up")
+                    Label("Export profile & nutrition", systemImage: "square.and.arrow.up")
                 }
 
                 Button(role: .destructive) {
@@ -332,6 +332,8 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Data")
+            } footer: {
+                Text("The JSON export includes your profile, food logs, saved foods, and weight entries. Health, journal, coach, lab, workout, files, and photos are not included in this format; erasing local data still removes every local category.")
             }
 
             // Icon picker
@@ -423,7 +425,7 @@ private struct ShareSheet: UIViewControllerRepresentable {
     let data: Data
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("bite_export.json")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("bite_profile_nutrition_export.json")
         try? data.write(to: tempURL)
         return UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
     }

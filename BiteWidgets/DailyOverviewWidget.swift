@@ -43,7 +43,7 @@ private struct DailyOverviewView: View {
 }
 
 private struct MiniRing: View {
-    let percent: Double
+    let percent: Double?
     let color: Color
     let label: String
 
@@ -51,11 +51,13 @@ private struct MiniRing: View {
         VStack(spacing: 4) {
             ZStack {
                 Circle().stroke(color.opacity(0.2), lineWidth: 4)
-                Circle()
-                    .trim(from: 0, to: max(0, min(1, percent)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(Int(round(percent * 100)))")
+                if let percent {
+                    Circle()
+                        .trim(from: 0, to: max(0, min(1, percent)))
+                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                Text(percent.map { "\(Int(round($0 * 100)))" } ?? "—")
                     .font(.system(size: 10, weight: .heavy))
                     .foregroundStyle(.primary)
             }

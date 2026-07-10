@@ -31,7 +31,7 @@ struct HealthDataSourcesView: View {
             } header: {
                 Text("Sources")
             } footer: {
-                Text("Apple Health is read on this iPhone. Fitbit Air syncs through your Google account; Bite does not connect directly to the wearable over Bluetooth.")
+                Text("Apple Health is read on this iPhone. Supported Fitbit data syncs through your Google account; Bite does not connect directly to a wearable over Bluetooth.")
             }
 
             Section("Privacy") {

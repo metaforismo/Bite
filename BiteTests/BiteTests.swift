@@ -65,4 +65,18 @@ struct BiteTests {
         #expect(RemoteAIService.calendarDateString(date) == "1984-07-11")
     }
 
+    @MainActor
+    @Test func profileNutritionExportDeclaresItsNarrowScope() throws {
+        let data = StorageService.shared.exportProfileAndNutritionData()
+        let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(payload["format"] as? String == "bite-profile-nutrition-v1")
+        #expect(payload["included"] as? [String] == [
+            "profile", "food_logs", "saved_foods", "weight_entries",
+        ])
+        #expect(payload["profile"] != nil)
+        #expect(payload["logs"] != nil)
+        #expect(payload["savedEntries"] != nil)
+        #expect(payload["weightEntries"] != nil)
+    }
+
 }

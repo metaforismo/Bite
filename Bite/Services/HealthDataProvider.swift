@@ -86,7 +86,7 @@ struct GoogleHealthDataProvider: HealthDataProviding {
 
     func snapshot() async -> NormalizedHealthSnapshot {
         // OAuth and cloud sync are intentionally deferred. This provider is
-        // the stable extension point for Google Health / Fitbit Air data.
+        // the stable extension point for supported Google Health / Fitbit data.
         NormalizedHealthSnapshot(provider: .googleHealth)
     }
 }

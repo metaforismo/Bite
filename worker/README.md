@@ -90,7 +90,9 @@ pnpm deploy
 - `POST /v1/chat/threads` — create a chat thread
 - `GET  /v1/chat/threads` — list threads (50 most recent)
 - `GET  /v1/chat/threads/:id` — thread + last 100 messages
-- `POST /v1/health-observations` — idempotent source-attributed Apple/Google observation batch
+- `POST /v1/health-observations` — idempotent source-attributed Apple observation batch; Google is server-managed
+- `GET  /v1/health-observations/export` — authenticated, no-store, cursor-paginated raw observation export
+- `GET  /v1/health-trends/eligibility` — domain-only calibration, freshness and data-quality evidence; no composite or aging score
 - `POST /v1/integrations/google-health/authorization-sessions` — start one-time state + PKCE consent
 - `GET  /v1/integrations/google-health` — authoritative connection and granted-scope status
 - `POST /v1/integrations/google-health/sync` — bounded, resumable raw-v4 backfill/incremental scan

@@ -19,6 +19,7 @@ struct TodayView: View {
     @State private var sleepHours: Double? = nil
     @State private var steps: Int? = nil
     @State private var activeEnergyKcal: Double? = nil
+    @State private var healthSnapshot: HealthSnapshot?
     @State private var dailyInsight: String? = nil
     @State private var showingSleepDetail = false
     @State private var showingSettings = false
@@ -29,72 +30,21 @@ struct TodayView: View {
 
     private let healthKit = HealthKitService.shared
 
-    private var todayEntries: [FoodEntry] {
-        let day = Calendar.current.startOfDay(for: Date())
-        let next = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day
-        return allEntries
-            .filter { $0.dayStart >= day && $0.dayStart < next }
-            .map { $0.toStruct() }
-    }
-
-    private var consumedKcal: Int { todayEntries.compactMap(\.nutrition?.calories).reduce(0, +) }
-    private var consumedProtein: Double { todayEntries.compactMap(\.nutrition?.protein).reduce(0, +) }
-    private var consumedCarbs: Double { todayEntries.compactMap(\.nutrition?.carbs).reduce(0, +) }
-    private var consumedFat: Double { todayEntries.compactMap(\.nutrition?.fat).reduce(0, +) }
-    private var consumedFiber: Double { todayEntries.compactMap(\.nutrition?.fiber).reduce(0, +) }
-
-    private var todayWaterML: Double {
-        let day = Calendar.current.startOfDay(for: Date())
-        let next = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day
-        return allWater
-            .filter { $0.dayStart >= day && $0.dayStart < next }
-            .compactMap(\.volumeML)
-            .reduce(0, +)
-    }
-
-    /// Last 7 days of kcal totals (today is the last element). Used for the
-    /// trend sparkline below the rings.
-    private var kcalLast7Days: [Double] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        return (0..<7).reversed().map { offset -> Double in
-            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { return 0 }
-            let dayStart = cal.startOfDay(for: day)
-            let next = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
-            let kcal = allEntries
-                .filter { $0.dayStart >= dayStart && $0.dayStart < next }
-                .compactMap { $0.toStruct().nutrition?.calories }
-                .reduce(0, +)
-            return Double(kcal)
-        }
-    }
-    private var nutritionPct: Double {
-        guard userProfile.calorieGoal > 0 else { return 0 }
-        return min(1, Double(consumedKcal) / Double(userProfile.calorieGoal))
-    }
-    private var recoveryPct: Double {
-        guard let hrv else { return 0 }
-        // Rough mapping: HRV 30 → 60%, 70 → 95%. Real product replaces this with a worker-baked score.
-        return min(1, max(0.4, (hrv - 20) / 80))
-    }
-    private var sleepPct: Double {
-        guard let sleepHours else { return 0 }
-        return min(1, sleepHours / 8.0)
-    }
-    private var activityPct: Double {
-        min(1, Double(steps ?? 0) / 10_000.0)
-    }
-
     var body: some View {
+        let projection = makeDashboardProjection()
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 date
                 statusPills
-                dashboardSection
+                dashboardSection(projection)
+                if let healthSnapshot {
+                    HealthSignalQualityCard(quality: HealthSignalQuality(snapshot: healthSnapshot))
+                        .padding(.horizontal, 20)
+                }
                 coachBriefSection
                 quickLogSection
-                compactTimelineSection
+                compactTimelineSection(projection)
                 upNextSection
             }
             .padding(.horizontal, 0)
@@ -104,8 +54,7 @@ struct TodayView: View {
         .contentMargins(.bottom, 12, for: .scrollContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await refresh() }
-        .onChange(of: consumedKcal) { writeWidgetSnapshot() }
-        .onChange(of: todayWaterML) { writeWidgetSnapshot() }
+        .onChange(of: projection) { _, newValue in writeWidgetSnapshot(projection: newValue) }
         .sheet(isPresented: $showingSleepDetail) {
             SleepDetailView(router: router, lastNightSleepHours: sleepHours)
         }
@@ -231,58 +180,18 @@ struct TodayView: View {
         return statusDays == 0 ? "Today" : "Day \(statusDays + 1)"
     }
 
-    private var ringsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("YOUR DAY AT A GLANCE")
-                .font(.system(size: 12, weight: .bold))
-                .tracking(0.6)
-                .foregroundStyle(.biteInkMuted)
-                .padding(.leading, 4)
-            RingsCard(
-                nutrition: nutritionPct,
-                recovery: recoveryPct,
-                sleep: sleepPct,
-                nutritionSub: nutritionPct >= 0.95 ? "Goal hit" : "On track",
-                recoverySub: recoveryPct >= 0.85 ? "Optimal" : (recoveryPct >= 0.65 ? "Good" : "Recover"),
-                sleepSub: sleepPct >= 0.85 ? "Good" : "Catch up",
-                onSleepTap: { showingSleepDetail = true }
-            )
-            .askCoachContext("Walk me through my rings — what should I focus on today?")
-
-            // 7-day kcal sparkline beneath the rings — quick trend at a glance.
-            if kcalLast7Days.contains(where: { $0 > 0 }) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("7-DAY KCAL TREND")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .tracking(0.4)
-                            .foregroundStyle(.biteInkFaint)
-                        Text("\(Int(kcalLast7Days.last ?? 0)) today")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.biteInkMuted)
-                    }
-                    Spacer()
-                    BiteSparkline(values: kcalLast7Days, goal: Double(userProfile.calorieGoal), color: .biteRed, fillArea: true, height: 28)
-                        .frame(width: 120)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.black.opacity(0.04), lineWidth: 1))
-            }
-        }
-        .padding(.horizontal, 20)
-    }
-
-    private var dashboardSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func dashboardSection(_ projection: TodayDashboardProjection) -> some View {
+        let nutritionProgress = projection.nutritionProgress(goalKcal: userProfile.calorieGoal)
+        let sleepProgress = sleepHours.map { min(1, $0 / 8.0) }
+        let activityProgress = steps.map { min(1, Double($0) / 10_000.0) }
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("TODAY DASHBOARD")
                     .font(.system(size: 12, weight: .bold))
                     .tracking(0.6)
                     .foregroundStyle(.biteInkMuted)
                 Spacer()
-                Text("Apple Health")
+                Text("Connected health")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.biteInkFaint)
             }
@@ -290,12 +199,12 @@ struct TodayView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 DashboardMetricCard(
                     title: "Recovery",
-                    value: "\(Int(recoveryPct * 100))",
-                    unit: "%",
-                    subtitle: hrv.map { "HRV \(Int($0)) ms" } ?? "No HRV yet",
-                    status: recoveryPct >= 0.75 ? "Ready" : "Recover",
+                    value: "—",
+                    unit: "",
+                    subtitle: recoveryBaselineSubtitle,
+                    status: "Building baseline",
                     color: .biteRingRecovery,
-                    progress: recoveryPct,
+                    progress: nil,
                     trend: []
                 ) {
                     router.openChat(prefill: "Explain my recovery today using HRV, resting heart rate, sleep, and activity.")
@@ -305,10 +214,10 @@ struct TodayView: View {
                     title: "Sleep",
                     value: sleepHours.map { String(format: "%.1f", $0) } ?? "—",
                     unit: "h",
-                    subtitle: sleepPct >= 0.85 ? "Goal hit" : "Below target",
-                    status: sleepPct >= 0.85 ? "Good" : "Catch up",
+                    subtitle: sleepProgress.map { $0 >= 0.85 ? "Goal hit" : "Below target" } ?? "No readable data",
+                    status: sleepProgress.map { $0 >= 0.85 ? "Good" : "Catch up" } ?? "Unavailable",
                     color: .biteRingSleep,
-                    progress: sleepPct,
+                    progress: sleepProgress,
                     trend: []
                 ) {
                     showingSleepDetail = true
@@ -316,25 +225,25 @@ struct TodayView: View {
 
                 DashboardMetricCard(
                     title: "Nutrition",
-                    value: "\(consumedKcal)",
+                    value: "\(projection.consumedKcal)",
                     unit: "kcal",
-                    subtitle: "\(Int(consumedProtein))g protein",
-                    status: nutritionPct >= 0.95 ? "Done" : "On track",
+                    subtitle: "\(Int(projection.consumedProtein))g protein",
+                    status: nutritionProgress >= 0.95 ? "Done" : "On track",
                     color: .biteRed,
-                    progress: nutritionPct,
-                    trend: kcalLast7Days
+                    progress: nutritionProgress,
+                    trend: projection.kcalLast7Days
                 ) {
                     router.openChat(prefill: "Review my nutrition today against my calories and macros.")
                 }
 
                 DashboardMetricCard(
                     title: "Activity",
-                    value: "\(steps ?? 0)",
+                    value: steps.map(String.init) ?? "—",
                     unit: "steps",
                     subtitle: activeEnergyKcal.map { "\(Int($0)) active kcal" } ?? "No activity yet",
-                    status: activityPct >= 0.8 ? "Moving" : "Build up",
+                    status: activityProgress.map { $0 >= 0.8 ? "Moving" : "Build up" } ?? "Unavailable",
                     color: .biteCarbs,
-                    progress: activityPct,
+                    progress: activityProgress,
                     trend: []
                 ) {
                     router.openChat(prefill: "What activity should I do today based on my recovery and goal?")
@@ -421,10 +330,10 @@ struct TodayView: View {
     }
 
     @ViewBuilder
-    private var compactTimelineSection: some View {
-        if !todayEntries.isEmpty || userProfile.cycleTrackingEnabled {
+    private func compactTimelineSection(_ projection: TodayDashboardProjection) -> some View {
+        if !projection.todayEntries.isEmpty || userProfile.cycleTrackingEnabled {
             VStack(spacing: 10) {
-                MealsTimelineCard(entries: todayEntries, consumedKcal: consumedKcal, goalKcal: userProfile.calorieGoal)
+                MealsTimelineCard(entries: projection.todayEntries, consumedKcal: projection.consumedKcal, goalKcal: userProfile.calorieGoal)
                     .askCoachContext("How's my nutrition looking today vs. my goals?")
                 if userProfile.cycleTrackingEnabled {
                     CycleCard(
@@ -434,66 +343,6 @@ struct TodayView: View {
                 }
             }
             .padding(.horizontal, 20)
-        }
-    }
-
-    /// Macro split donut beneath the meals section — concentric protein/carbs/fat
-    /// rings with kcal total at center, in the dial-style visual language.
-    @ViewBuilder
-    private var macroDonutSection: some View {
-        if consumedKcal > 0 {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("MACROS TODAY")
-                    .font(.system(size: 12, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(.biteInkMuted)
-                    .padding(.leading, 4)
-
-                HStack(spacing: 16) {
-                    MacroDonut(
-                        kcal: consumedKcal,
-                        goalKcal: userProfile.calorieGoal,
-                        protein: consumedProtein,
-                        carbs: consumedCarbs,
-                        fat: consumedFat
-                    )
-                    .frame(width: 160, height: 160)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        macroLegendRow(color: .biteRed, label: "Protein", value: "\(Int(consumedProtein))g", goal: userProfile.proteinGoal)
-                        macroLegendRow(color: .biteCarbs, label: "Carbs", value: "\(Int(consumedCarbs))g", goal: userProfile.carbsGoal)
-                        macroLegendRow(color: .biteFat, label: "Fat", value: "\(Int(consumedFat))g", goal: userProfile.fatGoal)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(16)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous).stroke(Color.black.opacity(0.04), lineWidth: 1))
-                .biteShadow(.raised)
-                .askCoachContext("Where am I on macros today vs. my targets?")
-            }
-            .padding(.horizontal, 20)
-        }
-    }
-
-    private func macroLegendRow(color: Color, label: String, value: String, goal: Double) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(label)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.biteInkMuted)
-            Spacer()
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(value)
-                    .font(.system(size: 13, weight: .heavy))
-                    .foregroundStyle(.biteInk)
-                    .monospacedDigit()
-                Text("of \(Int(goal))g")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.biteInkFaint)
-            }
         }
     }
 
@@ -510,26 +359,6 @@ struct TodayView: View {
         .padding(.horizontal, 20)
     }
 
-    private var healthMonitorSection: some View {
-        HealthMonitorCard(
-            pills: [
-                .init(value: hrv.map { String(Int($0)) } ?? "—", unit: "", label: "HRV", status: .good, fillRatio: hrv.map { min(1, $0 / 80) } ?? 0),
-                .init(value: rhr.map { String(Int($0)) } ?? "—", unit: "", label: "RHR", status: .good, fillRatio: rhr.map { 1 - min(1, $0 / 100) } ?? 0),
-                .init(value: "98.6", unit: "°F", label: "Temp", status: .good, fillRatio: 0.5),
-                .init(value: "98", unit: "%", label: "SpO₂", status: .good, fillRatio: 0.78),
-            ],
-            summary: hrv == nil ? "Connect Apple Health" : "All in range"
-        )
-        .padding(.horizontal, 20)
-        .askCoachContext("What do my biomarkers tell you about today?")
-    }
-
-    private var mealsSection: some View {
-        MealsTimelineCard(entries: todayEntries, consumedKcal: consumedKcal, goalKcal: userProfile.calorieGoal)
-            .padding(.horizontal, 20)
-            .askCoachContext("How's my nutrition looking today vs. my goals?")
-    }
-
     @ViewBuilder
     private var cycleSection: some View {
         if userProfile.cycleTrackingEnabled {
@@ -539,20 +368,6 @@ struct TodayView: View {
             )
             .padding(.horizontal, 20)
         }
-    }
-
-    private var hydrationStreakSection: some View {
-        VStack(spacing: 10) {
-            HydrationStreakRow(
-                onHydrationTap: { router.openModal(.hydration) },
-                streakDays: streakDays(),
-                last7Active: last7Active()
-            )
-            .askCoachContext("Am I hitting my hydration goals this week?")
-            CaffeineCard(onTap: { router.openModal(.caffeine) })
-                .askCoachContext("Is my caffeine intake affecting my sleep?")
-        }
-        .padding(.horizontal, 20)
     }
 
     private var upNextSection: some View {
@@ -643,36 +458,47 @@ struct TodayView: View {
     // MARK: Data
 
     private func refresh() async {
-        async let hrvTask = healthKit.fetchAverageHRV()
-        async let rhrTask = healthKit.fetchRestingHeartRate()
-        async let sleepTask = healthKit.fetchLastNightSleepHours()
-        async let stepsTask = healthKit.fetchTodaySteps()
-        async let activeTask = healthKit.fetchTodayActiveEnergy()
-        let (h, r, s, st, active) = await (hrvTask, rhrTask, sleepTask, stepsTask, activeTask)
+        let snapshot = await healthKit.snapshot()
         await MainActor.run {
-            self.hrv = h
-            self.rhr = r
-            self.sleepHours = s
-            self.steps = st
-            self.activeEnergyKcal = active
-            writeWidgetSnapshot()
+            healthSnapshot = snapshot
+            hrv = snapshot.hrv
+            rhr = snapshot.rhr
+            sleepHours = snapshot.sleepHours
+            steps = snapshot.steps
+            activeEnergyKcal = snapshot.activeEnergyKcal
+            writeWidgetSnapshot(projection: makeDashboardProjection())
         }
     }
 
-    private func writeWidgetSnapshot() {
+    private func makeDashboardProjection(now: Date = Date()) -> TodayDashboardProjection {
+        TodayDashboardProjection(foodEntries: allEntries, waterEntries: allWater, now: now)
+    }
+
+    private var recoveryBaselineSubtitle: String {
+        guard let snapshot = healthSnapshot else { return "Checking health signals" }
+        guard snapshot.hrv != nil, snapshot.rhr != nil, snapshot.sleepHours != nil else {
+            return "Needs HRV, RHR, and sleep"
+        }
+        guard snapshot.hrvBaseline60d != nil, snapshot.rhrBaseline60d != nil else {
+            return "Needs a personal baseline"
+        }
+        return "Validated score not available"
+    }
+
+    private func writeWidgetSnapshot(projection: TodayDashboardProjection) {
         WidgetSnapshotService.write(
             BiteWidgetSnapshot(
                 refreshedAt: Date(),
-                nutritionPercent: nutritionPct,
-                recoveryPercent: recoveryPct,
-                sleepPercent: sleepPct,
-                consumedCalories: consumedKcal,
+                nutritionPercent: projection.nutritionProgress(goalKcal: userProfile.calorieGoal),
+                recoveryPercent: nil,
+                sleepPercent: sleepHours.map { min(1, max(0, $0 / 8.0)) },
+                consumedCalories: projection.consumedKcal,
                 calorieGoal: userProfile.calorieGoal,
-                protein: consumedProtein,
-                carbs: consumedCarbs,
-                fat: consumedFat,
-                fiber: consumedFiber,
-                hydrationML: todayWaterML,
+                protein: projection.consumedProtein,
+                carbs: projection.consumedCarbs,
+                fat: projection.consumedFat,
+                fiber: projection.consumedFiber,
+                hydrationML: projection.waterML,
                 hydrationGoalML: userProfile.hydrationGoalML,
                 hrv: hrv,
                 rhr: rhr
@@ -680,36 +506,6 @@ struct TodayView: View {
         )
     }
 
-    private func streakDays() -> Int {
-        // Count consecutive trailing days that have at least one entry.
-        let cal = Calendar.current
-        var day = cal.startOfDay(for: Date())
-        var count = 0
-        let dayBuckets = Set(allEntries.map { cal.startOfDay(for: $0.createdAt) })
-        while dayBuckets.contains(day) {
-            count += 1
-            guard let prev = cal.date(byAdding: .day, value: -1, to: day) else { break }
-            day = prev
-        }
-        return count
-    }
-
-    private func last7Active() -> [Bool] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let dayBuckets = Set(allEntries.map { cal.startOfDay(for: $0.createdAt) })
-        // Return Mon..Sun for the current ISO week.
-        let weekday = cal.component(.weekday, from: today)
-        // weekday: 1 = Sun, 2 = Mon, ... 7 = Sat. We want Monday-first.
-        let mondayOffset = ((weekday + 5) % 7)
-        guard let monday = cal.date(byAdding: .day, value: -mondayOffset, to: today) else {
-            return Array(repeating: false, count: 7)
-        }
-        return (0..<7).map { offset in
-            guard let d = cal.date(byAdding: .day, value: offset, to: monday) else { return false }
-            return dayBuckets.contains(d)
-        }
-    }
 }
 
 private struct DashboardMetricCard: View {
@@ -719,7 +515,7 @@ private struct DashboardMetricCard: View {
     let subtitle: String
     let status: String
     let color: Color
-    let progress: Double
+    let progress: Double?
     let trend: [Double]
     let action: () -> Void
 
@@ -758,8 +554,10 @@ private struct DashboardMetricCard: View {
                     .lineLimit(1)
 
                 HStack(spacing: 10) {
-                    ProgressView(value: min(1, max(0, progress)))
-                        .tint(color)
+                    if let progress {
+                        ProgressView(value: min(1, max(0, progress)))
+                            .tint(color)
+                    }
                     if trend.contains(where: { $0 > 0 }) {
                         BiteSparkline(values: trend, goal: nil, color: color, fillArea: false, height: 22)
                             .frame(width: 54, height: 22)

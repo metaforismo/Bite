@@ -56,7 +56,7 @@ struct V2WelcomeSheet: View {
                             icon: "chart.line.uptrend.xyaxis",
                             color: .biteOrange,
                             title: "Habit impact",
-                            sub: "See which habits move your recovery score."
+                            sub: "Compare logged habits with your own health trends."
                         )
                     }
                     .padding(.horizontal, 24)

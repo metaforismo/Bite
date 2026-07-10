@@ -67,8 +67,8 @@ final class SettingsViewModel {
         try await storage.eraseAllUserData(finalizeBoundary: finalizeBoundary)
     }
 
-    func exportData() -> Data {
-        storage.exportAllData()
+    func exportProfileAndNutritionData() -> Data {
+        storage.exportProfileAndNutritionData()
     }
 
     func removeSavedEntry(_ entry: FoodEntry) {

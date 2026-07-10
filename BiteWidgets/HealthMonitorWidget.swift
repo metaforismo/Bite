@@ -13,7 +13,7 @@ struct HealthMonitorWidget: Widget {
                 .widgetURL(URL(string: "bite://biology"))
         }
         .configurationDisplayName("Health Monitor")
-        .description("HRV, RHR, temperature, and SpO₂ at a glance.")
+        .description("Available HRV and resting heart-rate signals at a glance.")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -30,8 +30,6 @@ private struct HealthMonitorView: View {
             HStack(spacing: 10) {
                 pill(label: "HRV",  value: entry.snapshot.hrv.map { "\(Int($0))" } ?? "—",  color: .green)
                 pill(label: "RHR",  value: entry.snapshot.rhr.map { "\(Int($0))" } ?? "—",  color: .red)
-                pill(label: "Temp", value: "98.6°", color: .orange)
-                pill(label: "SpO₂", value: "98%",   color: .blue)
             }
         }
         .padding(10)

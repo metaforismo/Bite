@@ -227,9 +227,11 @@ final class StorageService {
         NotificationService.shared.clearAllLocalNotifications()
         await WorkoutLiveActivityController.shared.endAndWait()
 
-        let exportURL = FileManager.default.temporaryDirectory.appendingPathComponent("bite_export.json")
-        if FileManager.default.fileExists(atPath: exportURL.path) {
-            try FileManager.default.removeItem(at: exportURL)
+        for exportName in ["bite_export.json", "bite_profile_nutrition_export.json"] {
+            let exportURL = FileManager.default.temporaryDirectory.appendingPathComponent(exportName)
+            if FileManager.default.fileExists(atPath: exportURL.path) {
+                try FileManager.default.removeItem(at: exportURL)
+            }
         }
 
         if let bundleID = Bundle.main.bundleIdentifier {
@@ -249,8 +251,14 @@ final class StorageService {
         for row in rows { ctx.delete(row) }
     }
 
-    func exportAllData() -> Data {
+    /// Narrow, explicit export for the records represented by the legacy
+    /// profile/nutrition DTOs. This is intentionally not described as a full
+    /// account export: SwiftData also contains health, journal, coach, lab,
+    /// workout, file, and photo records that need a separate archive format.
+    func exportProfileAndNutritionData() -> Data {
         struct ExportPayload: Codable {
+            let format: String
+            let included: [String]
             let profile: UserProfile
             let logs: [DayLog]
             let savedEntries: [FoodEntry]
@@ -258,6 +266,8 @@ final class StorageService {
             let exportDate: Date
         }
         let payload = ExportPayload(
+            format: "bite-profile-nutrition-v1",
+            included: ["profile", "food_logs", "saved_foods", "weight_entries"],
             profile: loadProfile(),
             logs: loadAllLogs(),
             savedEntries: loadSavedEntries(),

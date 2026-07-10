@@ -8,20 +8,20 @@ struct JournalTagsIntroView: View {
             iconImageName: "Charts",
             iconColor: .biteOrange,
             title: "See what's driving you",
-            subtitle: "Bite quietly tags habits like late meals, alcohol, and stress, then shows you which ones move your recovery score — so you can stop guessing.",
+            subtitle: "Bite can compare habits like late meals, alcohol, and stress with your own health trends after enough real observations are available.",
             secondaryActionTitle: "Skip",
             secondaryAction: onContinue
         ) {
             VStack(spacing: 10) {
-                tagRow(emoji: "🌙", label: "Late meal", impact: "−11% recovery", negative: true)
-                tagRow(emoji: "🥗", label: "67+ nutrition score", impact: "+8% recovery", negative: false)
-                tagRow(emoji: "🍷", label: "Alcohol", impact: "−14% recovery", negative: true)
-                tagRow(emoji: "🚶‍♂️", label: "10k+ steps", impact: "+12% recovery", negative: false)
+                tagRow(emoji: "🌙", label: "Late meal", detail: "Compare with sleep")
+                tagRow(emoji: "🥗", label: "Meal quality", detail: "Compare with energy")
+                tagRow(emoji: "🍷", label: "Alcohol", detail: "Compare with recovery")
+                tagRow(emoji: "🚶‍♂️", label: "Daily activity", detail: "Compare over time")
             }
         } primaryAction: { onContinue() }
     }
 
-    private func tagRow(emoji: String, label: String, impact: String, negative: Bool) -> some View {
+    private func tagRow(emoji: String, label: String, detail: String) -> some View {
         HStack(spacing: 12) {
             Text(emoji)
                 .font(.system(size: 22))
@@ -36,15 +36,13 @@ struct JournalTagsIntroView: View {
 
             Spacer()
 
-            Text(impact)
-                .font(.system(size: 13, weight: .heavy, design: .rounded))
-                .foregroundStyle(negative ? .biteRed : .biteRingRecovery)
+            Text(detail)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.biteInkMuted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background {
-                    Capsule().fill(
-                        (negative ? Color.biteRedTint : Color.biteRingRecovery.opacity(0.14))
-                    )
+                    Capsule().fill(Color.black.opacity(0.04))
                 }
         }
         .padding(12)

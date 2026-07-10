@@ -1,6 +1,7 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { healthObservations, users } from "../db/schema";
 import {
@@ -11,7 +12,55 @@ import {
 import type { AppBindings } from "../types";
 
 const router = new Hono<AppBindings>();
+const MAX_CLIENT_OBSERVATIONS_PER_USER = 500_000;
 const BatchBody = z.object({ observations: z.array(z.unknown()).min(1).max(100) }).strict();
+const ExportQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(250),
+  afterIngestedAt: z.coerce.number().int().nonnegative().optional(),
+  afterId: z.string().min(1).max(128).optional(),
+}).strict().superRefine((value, ctx) => {
+  if ((value.afterIngestedAt === undefined) !== (value.afterId === undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "cursor_fields_must_be_paired" });
+  }
+});
+
+router.use("/health-observations", bodyLimit({
+  maxSize: 1024 * 1024,
+  onError: (c) => c.json({ error: "request_body_too_large" }, 413),
+}));
+
+router.get("/health-observations/export", async (c) => {
+  const uid = c.get("uid");
+  if (!uid) return c.json({ error: "unauthorized" }, 401);
+  const parsed = ExportQuery.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: "invalid_query", issues: parsed.error.issues }, 400);
+  const cursor = parsed.data.afterIngestedAt === undefined ? undefined : or(
+    gt(healthObservations.ingestedAt, parsed.data.afterIngestedAt),
+    and(
+      eq(healthObservations.ingestedAt, parsed.data.afterIngestedAt),
+      gt(healthObservations.id, parsed.data.afterId!)
+    )
+  );
+  const rows = await drizzle(c.env.DB).select().from(healthObservations).where(and(
+    eq(healthObservations.firebaseUid, uid),
+    cursor
+  )).orderBy(asc(healthObservations.ingestedAt), asc(healthObservations.id))
+    .limit(parsed.data.limit + 1);
+  const hasMore = rows.length > parsed.data.limit;
+  const page = rows.slice(0, parsed.data.limit).map((row) => ({
+    ...row,
+    firebaseUid: undefined,
+    qualityFlags: parseQualityFlags(row.qualityFlagsJSON),
+    qualityFlagsJSON: undefined,
+  }));
+  const last = page.at(-1);
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    schemaVersion: 1,
+    observations: page,
+    nextCursor: hasMore && last ? { afterIngestedAt: last.ingestedAt, afterId: last.id } : null,
+  });
+});
 
 router.post("/health-observations", async (c) => {
   const uid = c.get("uid");
@@ -28,6 +77,10 @@ router.post("/health-observations", async (c) => {
       results.push({ index, status: "invalid", issues: parsed.error.issues });
       continue;
     }
+    if (parsed.data.provider !== "apple_health") {
+      results.push({ index, status: "invalid", issues: [{ path: ["provider"], message: "provider_managed_server_side" }] });
+      continue;
+    }
     const digest = await observationDigest(parsed.data);
     const key = revisionKey(parsed.data.provider, parsed.data.externalId, parsed.data.providerField, parsed.data.revision);
     candidates.push({ index, value: parsed.data, digest, key });
@@ -35,6 +88,14 @@ router.post("/health-observations", async (c) => {
 
   const db = drizzle(c.env.DB);
   await db.insert(users).values({ firebaseUid: uid, createdAt: now }).onConflictDoNothing();
+  if (candidates.length > 0) {
+    const count = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM health_observations WHERE firebase_uid = ?"
+    ).bind(uid).first<{ count: number }>();
+    if ((count?.count ?? 0) + candidates.length > MAX_CLIENT_OBSERVATIONS_PER_USER) {
+      return c.json({ error: "health_observation_quota_exceeded" }, 413);
+    }
+  }
   const externalIds = [...new Set(candidates.map((candidate) => candidate.value.externalId))];
   const existingRows = externalIds.length === 0 ? [] : await db
     .select({
@@ -137,6 +198,15 @@ router.post("/health-observations", async (c) => {
 
 function revisionKey(provider: string, externalId: string, providerField: string, revision: number): string {
   return `${provider}\u0000${externalId}\u0000${providerField}\u0000${revision}`;
+}
+
+function parseQualityFlags(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export default router;
