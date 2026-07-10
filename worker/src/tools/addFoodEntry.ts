@@ -3,7 +3,7 @@ import { eq, and } from "drizzle-orm";
 import { foodEntries, files as filesTable } from "../db/schema";
 import { defineTool } from "./types";
 import { DEFAULT_MODELS } from "../llm/router";
-import { decryptForUser } from "../encryption";
+import { decryptHealthFileObject } from "../health-file-security";
 
 /**
  * Extract a structured food entry from free text (and optionally a photo),
@@ -269,12 +269,16 @@ async function loadPhotoAsDataUrl(
   if (!obj) {
     throw new Error("photo_missing_in_storage");
   }
-  const cipher = new Uint8Array(await obj.arrayBuffer());
-  const plain = await decryptForUser(
-    cipher,
-    ctx.uid,
-    ctx.env.FILE_ENCRYPTION_MASTER_KEY
-  );
+  const plain = await decryptHealthFileObject({
+    object: obj,
+    uid: ctx.uid,
+    fileId: photoFileId,
+    mimeType: row.mimeType,
+    currentKey: ctx.env.FILE_ENCRYPTION_MASTER_KEY,
+    currentKeyId: ctx.env.FILE_ENCRYPTION_KEY_ID,
+    previousKey: ctx.env.FILE_ENCRYPTION_PREVIOUS_MASTER_KEY,
+    previousKeyId: ctx.env.FILE_ENCRYPTION_PREVIOUS_KEY_ID,
+  });
   const b64 = bytesToBase64(plain);
   return `data:${row.mimeType};base64,${b64}`;
 }

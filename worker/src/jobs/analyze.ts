@@ -18,11 +18,13 @@
 import { and, eq } from "drizzle-orm";
 import type { Env } from "../types";
 import type { DB } from "../tools/types";
-import { decryptForUser } from "../encryption";
 import { biomarkers as biomarkersTable, labReports } from "../db/schema";
 import { DEFAULT_MODELS } from "../llm/router";
 import type { LLMRouter } from "../llm/router";
 import { z } from "zod";
+import {
+  decryptHealthFileObject,
+} from "../health-file-security";
 
 const BiomarkerSchema = z.object({
   name: z.string(),
@@ -99,16 +101,23 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
     await markFailed(db, uid, labReportId, "file_missing");
     throw new Error("file_missing");
   }
-  const cipherBuffer = await obj.arrayBuffer();
-
   // 2. Decrypt.
   let plaintext: Uint8Array;
   try {
-    plaintext = await decryptForUser(new Uint8Array(cipherBuffer), uid, env.FILE_ENCRYPTION_MASTER_KEY);
-  } catch {
-    // Some files may have been uploaded without encryption (e.g. presigned PUT
-    // direct from the iOS client). Fall back to treating the bytes as-is.
-    plaintext = new Uint8Array(cipherBuffer);
+    plaintext = await decryptHealthFileObject({
+      object: obj,
+      uid,
+      fileId,
+      mimeType,
+      currentKey: env.FILE_ENCRYPTION_MASTER_KEY,
+      currentKeyId: env.FILE_ENCRYPTION_KEY_ID,
+      previousKey: env.FILE_ENCRYPTION_PREVIOUS_MASTER_KEY,
+      previousKeyId: env.FILE_ENCRYPTION_PREVIOUS_KEY_ID,
+    });
+  } catch (error) {
+    const reason = (error as Error).message || "file_decryption_failed";
+    await markFailed(db, uid, labReportId, reason);
+    throw new Error(reason);
   }
   onThinking?.("Reading the lab document", "done", "lab.fetch");
 

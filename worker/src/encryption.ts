@@ -20,8 +20,8 @@ const KEY_BYTES = 32;
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
-  if (clean.length % 2 !== 0) {
-    throw new Error("hex string has odd length");
+  if (!/^[0-9a-f]+$/i.test(clean) || clean.length % 2 !== 0) {
+    throw new Error("FILE_ENCRYPTION_MASTER_KEY must contain only complete hexadecimal bytes");
   }
   const out = new Uint8Array(clean.length / 2);
   for (let i = 0; i < out.length; i++) {
@@ -75,7 +75,8 @@ async function deriveUserKey(uid: string, masterKeyHex: string): Promise<CryptoK
 export async function encryptForUser(
   plaintext: ArrayBuffer | Uint8Array | string,
   uid: string,
-  masterKeyHex: string
+  masterKeyHex: string,
+  associatedData?: string
 ): Promise<Uint8Array> {
   const key = await deriveUserKey(uid, masterKeyHex);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -85,7 +86,15 @@ export async function encryptForUser(
       : plaintext instanceof Uint8Array
         ? plaintext
         : new Uint8Array(plaintext);
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
+  const cipher = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: associatedData ? utf8(associatedData) : undefined,
+    },
+    key,
+    data
+  );
   return concatBytes(iv, new Uint8Array(cipher));
 }
 
@@ -95,7 +104,8 @@ export async function encryptForUser(
 export async function decryptForUser(
   ciphertext: ArrayBuffer | Uint8Array,
   uid: string,
-  masterKeyHex: string
+  masterKeyHex: string,
+  associatedData?: string
 ): Promise<Uint8Array> {
   const key = await deriveUserKey(uid, masterKeyHex);
   const buf =
@@ -105,6 +115,14 @@ export async function decryptForUser(
   }
   const iv = buf.slice(0, IV_BYTES);
   const body = buf.slice(IV_BYTES);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, body);
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: associatedData ? utf8(associatedData) : undefined,
+    },
+    key,
+    body
+  );
   return new Uint8Array(plain);
 }

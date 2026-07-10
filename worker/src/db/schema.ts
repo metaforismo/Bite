@@ -330,6 +330,17 @@ export const files = sqliteTable("files", {
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
   uploadedAt: integer("uploaded_at", { mode: "number" }).notNull(),
+  // pending -> uploading -> stored. Legacy rows migrate to stored so an old
+  // object can never be overwritten through the upload proxy.
+  uploadState: text("upload_state").notNull().default("stored"),
+  uploadStartedAt: integer("upload_started_at", { mode: "number" }),
+  uploadClaimToken: text("upload_claim_token"),
+  // idle -> analyzing -> ready | failed. The claim token fences stale workers
+  // so a retry cannot create duplicate reports or overwrite newer state.
+  analysisState: text("analysis_state").notNull().default("idle"),
+  analysisStartedAt: integer("analysis_started_at", { mode: "number" }),
+  analysisClaimToken: text("analysis_claim_token"),
+  analysisLabReportId: text("analysis_lab_report_id"),
 });
 
 // ---------------------------------------------------------------------------

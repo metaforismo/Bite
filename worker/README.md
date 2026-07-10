@@ -50,6 +50,24 @@ wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
 wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate `openssl rand -hex 32`
 ```
 
+Set a non-secret key label in `wrangler.toml` (for example
+`FILE_ENCRYPTION_KEY_ID = "2026-07"`). Every object stores that label, never
+the key itself. To rotate without making existing documents unreadable:
+
+1. Move the old label/key to `FILE_ENCRYPTION_PREVIOUS_KEY_ID` and the
+   `FILE_ENCRYPTION_PREVIOUS_MASTER_KEY` secret.
+2. Install a new `FILE_ENCRYPTION_KEY_ID` and `FILE_ENCRYPTION_MASTER_KEY`.
+3. Keep both keys until a reviewed, auditable re-encryption job has migrated
+   every retained object and verified that no previous-key objects remain.
+
+The runtime can read one previous key, but this repository does not yet ship
+the bulk re-encryption job. Do not remove the previous secret or claim rotation
+complete until that operational tool lands.
+
+Objects uploaded before the encrypted-object format was introduced have no
+authenticated encryption metadata and are deliberately rejected. Delete them
+and ask the user to upload the source again; do not add a plaintext fallback.
+
 For local development you can put the same names in a `.dev.vars` file (gitignored).
 
 ## Run locally
@@ -104,7 +122,8 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 ## Notes
 
 - `firebase-admin` requires `nodejs_compat`, already set in `wrangler.toml`.
-- File uploads are encrypted with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). Master key compromise rotates all users; per-user key compromise affects only that user.
+- File uploads are validated and encrypted before R2 with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). File ID and MIME type are authenticated as AAD, and SHA-256 plus plaintext length are verified after decryption. Rotation supports one previous key while objects are re-encrypted.
+- Upload and lab-analysis claims are atomically fenced in D1. Every upload claim writes a distinct R2 object and only the winning claim can publish its key; repeated REST or Coach analysis requests reuse the completed report or return `analyzing` instead of starting another paid model call.
 - Google OAuth credentials use a separate master key, purpose/context-bound HKDF, AES-256-GCM, one-use state, PKCE S256, and token-version compare-and-swap. See [`docs/google-health-oauth-setup.md`](../docs/google-health-oauth-setup.md).
 - Google sync reads raw `dataPoints.list` pages so source app/device/platform provenance is retained. The implemented mapper supports physical-time `steps`, `heart-rate`, `weight`, and `body-fat`; civil-date-only daily types are deliberately excluded until the observation schema can represent them without fabricated UTC timestamps. Page tokens are persisted with fixed window bounds, and absence becomes a tombstone only after every page in that authoritative window has been stored. Real-account staging remains a release gate because Google does not provide a Health API sandbox.
 - A minute cron gives each due Google checkpoint one page per fair sweep (16 jobs maximum), while completed streams wait 15 minutes before polling again and retry-limited streams honor their stored backoff. Observation and membership inserts are fenced by both the connected credential state and the exact scan lease, so disconnect-and-delete wins over an in-flight provider response.

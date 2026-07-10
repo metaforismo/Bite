@@ -87,6 +87,11 @@ Google Health also requires a Web application OAuth client, exact production
 HTTPS callback, and the non-secret `GOOGLE_HEALTH_*` variables documented in
 [`docs/google-health-oauth-setup.md`](docs/google-health-oauth-setup.md).
 
+Keep the non-secret `FILE_ENCRYPTION_KEY_ID` in `worker/wrangler.toml`. Before
+rotating the master key, follow the previous-key migration procedure in
+`worker/README.md`; changing the secret alone would make retained files
+unreadable.
+
 For local dev:
 
 ```bash

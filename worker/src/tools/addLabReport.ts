@@ -2,7 +2,7 @@ import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { biomarkers, files, labReports } from "../db/schema";
 import { defineTool } from "./types";
-import { runLabAnalysis } from "../jobs/analyze";
+import { analyzeStoredFileOnce } from "../jobs/file-analysis-once";
 
 const Input = z
   .object({
@@ -59,17 +59,18 @@ export const addLabReportTool = defineTool({
       status: "running",
     });
 
-    const result = await runLabAnalysis({
+    const result = await analyzeStoredFileOnce({
       uid: ctx.uid,
       fileId: args.fileId,
-      r2Key: fileRow.r2Key,
-      mimeType: fileRow.mimeType,
       env: ctx.env,
       db: ctx.db,
       llm: ctx.llm,
       title: args.title,
       onThinking: (label, status, id) => ctx.emit.thinking({ id: id ?? `lab.${label}`, label, status }),
     });
+    if (result.status === "analyzing") {
+      throw new Error("file_analysis_in_progress");
+    }
 
     // Final lookup so the artifact payload is whatever actually persisted.
     const labRow = (
