@@ -9,7 +9,7 @@ const providerFieldsByType: Record<GoogleHealthSyncDataType, string[]> = {
   "heart-rate": ["heartRate.beatsPerMinute"],
   weight: ["weight.weightGrams"],
   "body-fat": ["bodyFat.percentage"],
-  sleep: ["sleep.stages.awake", "sleep.stages.light", "sleep.stages.deep", "sleep.stages.rem", "sleep.stages.asleep", "sleep.stages.restless"],
+  sleep: ["sleep.summary.minutesAsleep", "sleep.stages.awake", "sleep.stages.light", "sleep.stages.deep", "sleep.stages.rem", "sleep.stages.asleep", "sleep.stages.restless"],
   "daily-resting-heart-rate": [],
   "daily-heart-rate-variability": [],
 };

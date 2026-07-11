@@ -15,7 +15,7 @@ describe("privacy table registry", () => {
     const registered = PRIVACY_TABLE_REGISTRY.map((entry) => entry.table).sort();
     expect(new Set(registered).size).toBe(registered.length);
     expect(registered).toEqual(discovered);
-    expect(discovered.length - 3).toBe(LEGACY_USER_SCOPED_TABLE_COUNT);
+    expect(discovered.length - 4).toBe(LEGACY_USER_SCOPED_TABLE_COUNT);
   });
 
   it("never permits declared credentials or capability tokens in exports", () => {

@@ -27,6 +27,7 @@ export const users = sqliteTable("users", {
   // Stored as a JSON blob to avoid an avalanche of nullable columns.
   profileJSON: text("profile_json"),
   profileUpdatedAt: integer("profile_updated_at", { mode: "number" }),
+  civilTimeZoneId: text("civil_time_zone_id"),
 });
 
 // ---------------------------------------------------------------------------
@@ -160,11 +161,24 @@ export const googleHealthSyncCheckpoints = sqliteTable("google_health_sync_check
   nextPollAt: integer("next_poll_at", { mode: "number" }),
   lastSuccessAt: integer("last_success_at", { mode: "number" }),
   lastErrorCode: text("last_error_code"),
+  quarantinedCount: integer("quarantined_count").notNull().default(0),
   updatedAt: integer("updated_at", { mode: "number" }).notNull(),
 }, (table) => [
   primaryKey({ columns: [table.firebaseUid, table.dataType] }),
   index("google_health_sync_due_idx").on(table.status, table.nextAttemptAt, table.nextPollAt),
   index("google_health_sync_lease_idx").on(table.leaseExpiresAt),
+]);
+
+export const googleHealthSyncQuarantine = sqliteTable("google_health_sync_quarantine", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  dataType: text("data_type").notNull(), scanId: text("scan_id").notNull(),
+  pageToken: text("page_token"), pointName: text("point_name"), errorCode: text("error_code").notNull(),
+  payloadDigest: text("payload_digest").notNull(), firstSeenAt: integer("first_seen_at", { mode: "number" }).notNull(),
+  lastSeenAt: integer("last_seen_at", { mode: "number" }).notNull(), occurrenceCount: integer("occurrence_count").notNull().default(1),
+}, (table) => [
+  uniqueIndex("google_health_sync_quarantine_unique").on(table.firebaseUid, table.dataType, table.scanId, table.payloadDigest),
+  index("google_health_sync_quarantine_user_time_idx").on(table.firebaseUid, table.lastSeenAt),
 ]);
 
 // Membership accumulated across every page in a fixed-window scan. It is
@@ -698,6 +712,7 @@ export const tables = {
   googleHealthConnections,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,
+  googleHealthSyncQuarantine,
   threads,
   messages,
   artifacts,

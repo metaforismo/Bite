@@ -15,13 +15,14 @@ struct GoogleHealthSettingsView: View {
             } header: {
                 Text("Connection")
             } footer: {
-                Text("With your permission, Bite can access approved Google Health categories. The current importer uses only steps, heart rate, weight, and body fat. Bite does not sell this data or use it for advertising, and you can disconnect and delete imported data at any time.")
+                Text("With your permission, Bite can import supported Google Health activity, heart, body, and sleep records. Bite does not sell this data or use it for advertising, and you can disconnect and delete imported data at any time.")
             }
 
             Section("Data access") {
-                dataRow("Heart", detail: "Source-attributed heart-rate samples", icon: "heart.text.square")
+                dataRow("Heart", detail: "Heart-rate samples plus daily resting heart rate and HRV when available", icon: "heart.text.square")
                 dataRow("Activity", detail: "Source-attributed step intervals", icon: "figure.walk")
                 dataRow("Body", detail: "Weight and body-fat measurements when available", icon: "scalemass")
+                dataRow("Sleep", detail: "Sleep sessions and stages with their original civil date", icon: "bed.double")
             }
 
             if let connection = visibleConnection, !connection.grantedScopes.isEmpty {
@@ -34,7 +35,7 @@ struct GoogleHealthSettingsView: View {
             }
 
             Section("How it works") {
-                Text("Fitbit first syncs through the Fitbit app to Google Health; this is not a live device stream. Bite currently imports steps, heart rate, weight, and body fat, preserving source, timestamps, revisions, and deletions so Apple and Google records are not blindly added together. Sleep and additional daily metrics remain unavailable until their civil-date and source contracts are implemented without invented timestamps.")
+                Text("Fitbit first syncs through the Fitbit app to the connected Google account; this is not a live device stream. Bite imports supported steps, heart rate, daily resting heart rate and HRV, weight, body fat, and sleep records. It preserves source, civil dates, timestamps, revisions, and deletions so Apple and Google records are not blindly added together. Availability depends on what Fitbit and Google provide for your account and device.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

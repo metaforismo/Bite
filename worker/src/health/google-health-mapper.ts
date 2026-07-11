@@ -176,11 +176,46 @@ export async function mapGoogleHealthDataPoint(
       }).passthrough();
       const parsed = z.object({ sleep: z.object({
         interval: IntervalSchema,
+        type: z.enum(["SLEEP_TYPE_UNSPECIFIED", "CLASSIC", "STAGES"]).optional(),
         stages: z.array(stage).max(10_000).default([]),
-        metadata: z.object({ externalId: z.string().optional(), manuallyEdited: z.boolean().optional() }).passthrough().optional(),
+        metadata: z.object({
+          externalId: z.string().optional(), manuallyEdited: z.boolean().optional(),
+          nap: z.boolean().optional(),
+          stagesStatus: z.enum([
+            "STAGES_STATE_UNSPECIFIED", "REJECTED_COVERAGE", "REJECTED_MAX_GAP",
+            "REJECTED_START_GAP", "REJECTED_END_GAP", "REJECTED_NAP",
+            "REJECTED_SERVER", "TIMEOUT", "SUCCEEDED", "PROCESSING_INTERNAL_ERROR",
+          ]).optional(),
+        }).passthrough().optional(),
+        summary: z.object({
+          minutesInSleepPeriod: Int64Schema.optional(), minutesAfterWakeUp: Int64Schema.optional(),
+          minutesToFallAsleep: Int64Schema.optional(), minutesAsleep: Int64Schema.optional(),
+          minutesAwake: Int64Schema.optional(),
+        }).passthrough().optional(),
       }).passthrough() }).passthrough().safeParse(raw);
       if (!parsed.success) throw new GoogleHealthMappingError("invalid_sleep");
       const mapped: HealthObservationInput[] = [];
+      const sessionID = parsed.data.sleep.metadata?.externalId ?? base.data.name;
+      const status = parsed.data.sleep.metadata?.stagesStatus ?? "STAGES_STATE_UNSPECIFIED";
+      const isNap = parsed.data.sleep.metadata?.nap === true || status === "REJECTED_NAP";
+      const minutesAsleep = parsed.data.sleep.summary?.minutesAsleep;
+      // The provider summary is authoritative for total time asleep and remains
+      // useful for classic/no-stage sessions and naps. It is deliberately a
+      // different protocol from stage segments so totals are never added twice.
+      if (minutesAsleep !== undefined) {
+        const summary = intervalObservation(common, parsed.data.sleep.interval, {
+          providerField: "sleep.summary.minutesAsleep",
+          measurementProtocol: isNap ? "google_sleep_nap_summary" : "google_sleep_session_summary",
+          metric: "sleep_core", statistic: "duration", value: minutesAsleep, unit: "min",
+          physiologicalContext: "sleep",
+        });
+        summary.externalId = sessionID
+          ? `google-sleep-summary:${await sha256(sessionID)}`
+          : `google-sleep-summary:${await sha256(JSON.stringify(parsed.data.sleep.interval))}`;
+        summary.providerAlgorithmVersion = `stages_status:${status.toLowerCase()}`;
+        if (parsed.data.sleep.metadata?.manuallyEdited) summary.qualityFlags = ["manual_entry"];
+        mapped.push(summary);
+      }
       for (const segment of parsed.data.sleep.stages) {
         const metric = sleepMetric(segment.type);
         if (!metric) continue;
@@ -191,7 +226,6 @@ export async function mapGoogleHealthDataPoint(
           unit: "min", physiologicalContext: segment.type === "DEEP" ? "deep_sleep" : "sleep",
         });
         value.providerSessionEndAt = timestamp(parsed.data.sleep.interval.endTime);
-        const sessionID = parsed.data.sleep.metadata?.externalId ?? base.data.name;
         if (sessionID) value.externalId = `google-sleep-stage:${await sha256(JSON.stringify({
           sessionID, startTime: segment.startTime, endTime: segment.endTime, type: segment.type,
         }))}`;
@@ -200,7 +234,7 @@ export async function mapGoogleHealthDataPoint(
         }
         mapped.push(value);
       }
-      if (mapped.length === 0) throw new GoogleHealthMappingError("sleep_has_no_supported_stages");
+      if (mapped.length === 0) throw new GoogleHealthMappingError("sleep_has_no_supported_summary_or_stages");
       candidates = mapped;
       break;
     }

@@ -51,6 +51,17 @@ measurement time. `DataSource` application, platform, recording method and
 device display name are retained as provenance. A display name is not proof of
 a particular retail device model.
 
+Healthspan calendar windows require the user's explicit IANA civil timezone
+(`civilTimeZoneId` on `PATCH /v1/users/me`). The Worker never substitutes its
+host timezone. Daily Google facts remain civil dates: freshness is calendar-day
+age in that timezone, without manufacturing a midnight instant.
+
+Google sleep ingestion retains official `summary.minutesAsleep` for classic,
+no-stage, and nap sessions. Stage segments remain separate evidence, and the
+provider `stagesStatus` is retained so rejected stages are not presented as
+measured. Mapping failures are quarantined per point: valid peers are stored,
+but absence tombstones are suppressed for the incomplete scan.
+
 The public type index does **not** expose Fitbit's proprietary Readiness,
 Resilience, Cardio Load, Target Cardio Load, or Sleep Score as importable data
 types. Bite must not promise to import those scores. It may later compute

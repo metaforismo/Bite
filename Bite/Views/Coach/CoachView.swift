@@ -613,7 +613,7 @@ private enum AgentMode: CaseIterable {
         case .files:
             return "Agent routing hint: prioritize uploaded files, health records, and document context before giving advice. If no relevant file is available, say what would help."
         case .health:
-            return "Agent routing hint: prioritize the user's health snapshot, logged food, sleep, recovery, activity status, and Apple Health-derived metrics when reasoning."
+            return "Agent routing hint: prioritize the user's source-attributed health snapshot, logged food, sleep, activity status, and available Apple Health or Google Health metrics. Distinguish measured data from inference and call out missing or stale inputs."
         }
     }
 }

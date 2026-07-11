@@ -116,6 +116,24 @@ describe("Google Health v4 raw mapping", () => {
     expect(observations[0].externalId).toMatch(/^google-sleep-stage:[a-f0-9]{64}$/);
   });
 
+  it("keeps official sleep summaries for no-stage naps and exposes stages status without inventing stages", async () => {
+    const observations = await mapGoogleHealthDataPoint("sleep", {
+      name: "users/u/dataTypes/sleep/dataPoints/nap-1", dataSource: source,
+      sleep: {
+        interval: { startTime: "2026-07-09T12:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-09T13:15:00Z", endUtcOffset: "7200s" },
+        type: "CLASSIC", stages: [],
+        metadata: { nap: true, stagesStatus: "REJECTED_NAP", processed: true },
+        summary: { minutesInSleepPeriod: "75", minutesAsleep: "68", minutesAwake: "7" },
+      },
+    }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(observations).toHaveLength(1);
+    expect(observations[0]).toMatchObject({
+      metric: "sleep_core", value: 68, providerField: "sleep.summary.minutesAsleep",
+      measurementProtocol: "google_sleep_nap_summary",
+      providerAlgorithmVersion: "stages_status:rejected_nap",
+    });
+  });
+
   it("derives collision-resistant identities for unnamed sleep sessions", async () => {
     const make = (start: string) => mapGoogleHealthDataPoint("sleep", { dataSource: source, sleep: {
       interval: { startTime: start, startUtcOffset: "0s", endTime: new Date(Date.parse(start) + 3_600_000).toISOString(), endUtcOffset: "0s" },

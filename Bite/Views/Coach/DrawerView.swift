@@ -110,7 +110,7 @@ struct DrawerView: View {
             DrawerHeader("Agent workspace")
             VStack(spacing: 8) {
                 DrawerCapabilityRow(systemImage: "book.closed.fill", title: "Science research", value: "PubMed + web", tint: .biteRingSleep)
-                DrawerCapabilityRow(systemImage: "waveform.path.ecg", title: "Health context", value: "Apple Health", tint: .biteRingRecovery)
+                DrawerCapabilityRow(systemImage: "waveform.path.ecg", title: "Health context", value: "Connected sources", tint: .biteRingRecovery)
                 DrawerCapabilityRow(systemImage: "brain.head.profile", title: "Memory", value: "Local facts", tint: .biteCarbs)
             }
             .padding(12)

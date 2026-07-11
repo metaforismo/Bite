@@ -14,21 +14,23 @@ const now = Date.parse("2026-07-10T12:00:00Z");
 
 beforeAll(async () => {
   await db.exec("CREATE TABLE IF NOT EXISTS request_log (id integer PRIMARY KEY AUTOINCREMENT NOT NULL, firebase_uid text, path text NOT NULL, method text NOT NULL, status integer NOT NULL, latency_ms integer NOT NULL, created_at integer NOT NULL);");
-  await db.exec("CREATE TABLE IF NOT EXISTS users (firebase_uid text PRIMARY KEY NOT NULL, email text, display_name text, created_at integer NOT NULL, profile_json text, profile_updated_at integer);");
+  await db.exec("CREATE TABLE IF NOT EXISTS users (firebase_uid text PRIMARY KEY NOT NULL, email text, display_name text, created_at integer NOT NULL, profile_json text, profile_updated_at integer, civil_time_zone_id text);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_oauth_attempts (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, state_hash text NOT NULL UNIQUE, encrypted_code_verifier text NOT NULL, requested_scopes_json text NOT NULL, status text NOT NULL, created_at integer NOT NULL, expires_at integer NOT NULL, claimed_at integer, completed_at integer, error_code text);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_connections (firebase_uid text PRIMARY KEY NOT NULL, health_user_id text NOT NULL UNIQUE, encrypted_access_token text NOT NULL, encrypted_refresh_token text NOT NULL, access_token_expires_at integer NOT NULL, granted_scopes_json text NOT NULL, status text NOT NULL, token_version integer DEFAULT 1 NOT NULL, connected_at integer NOT NULL, updated_at integer NOT NULL, last_refresh_at integer, last_sync_at integer, error_code text, revocation_requested_at integer);");
   await db.exec("CREATE TABLE IF NOT EXISTS health_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, measurement_window_seconds integer, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, granularity text NOT NULL, physical_start_at integer NOT NULL, physical_end_at integer NOT NULL, provider_session_end_at integer, time_zone_start_id text, time_zone_end_id text, local_offset_start_minutes integer NOT NULL, local_offset_end_minutes integer NOT NULL, civil_date text NOT NULL, captured_at integer NOT NULL, synced_at integer, ingested_at integer NOT NULL, sample_count integer, expected_sample_count integer, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS health_observation_revision_unique ON health_observations (firebase_uid, provider, external_id, provider_field, revision);");
   await db.exec("CREATE TABLE IF NOT EXISTS health_civil_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, civil_date text NOT NULL, synced_at integer NOT NULL, ingested_at integer NOT NULL, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS health_civil_observation_revision_unique ON health_civil_observations(firebase_uid,provider,external_id,provider_field,revision);");
-  await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_checkpoints (firebase_uid text NOT NULL, data_type text NOT NULL, high_watermark_at integer, scan_id text, window_start_at integer, window_end_at integer, page_token text, status text DEFAULT 'idle' NOT NULL, lease_owner text, lease_expires_at integer, consecutive_failures integer DEFAULT 0 NOT NULL, next_attempt_at integer, next_poll_at integer, last_success_at integer, last_error_code text, updated_at integer NOT NULL, PRIMARY KEY(firebase_uid,data_type));");
+  await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_checkpoints (firebase_uid text NOT NULL, data_type text NOT NULL, high_watermark_at integer, scan_id text, window_start_at integer, window_end_at integer, page_token text, status text DEFAULT 'idle' NOT NULL, lease_owner text, lease_expires_at integer, consecutive_failures integer DEFAULT 0 NOT NULL, next_attempt_at integer, next_poll_at integer, last_success_at integer, last_error_code text, quarantined_count integer DEFAULT 0 NOT NULL, updated_at integer NOT NULL, PRIMARY KEY(firebase_uid,data_type));");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_seen (firebase_uid text NOT NULL, data_type text NOT NULL, scan_id text NOT NULL, external_id text NOT NULL, provider_field text NOT NULL, PRIMARY KEY(firebase_uid,data_type,scan_id,external_id,provider_field));");
+  await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_quarantine (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, data_type text NOT NULL, scan_id text NOT NULL, page_token text, point_name text, error_code text NOT NULL, payload_digest text NOT NULL, first_seen_at integer NOT NULL, last_seen_at integer NOT NULL, occurrence_count integer DEFAULT 1 NOT NULL, UNIQUE(firebase_uid,data_type,payload_digest));");
 });
 
 afterEach(async () => {
   __setGoogleHealthDataTransportForTests(null);
   __setGoogleHealthFetchForTests(null);
   __setTestVerifier(null);
+  await db.prepare("DELETE FROM google_health_sync_quarantine WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_sync_seen WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_oauth_attempts WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_sync_checkpoints WHERE firebase_uid = ?").bind(uid).run();
@@ -85,6 +87,19 @@ function pointFor(dataType: string) {
 }
 
 describe("Google Health fixed-window sync", () => {
+  it("quarantines one malformed point without poisoning valid peers or inferring deletion", async () => {
+    await connect();
+    __setGoogleHealthDataTransportForTests((async () => Response.json({ dataPoints: [
+      steps("2026-07-10T08:00:00Z", "10"),
+      { name: "bad-point", dataSource: source, steps: { interval: {}, count: "not-an-int" } },
+    ] })) as typeof fetch, async () => undefined);
+    const result = await syncGoogleHealthDataType(env as any, uid, "steps", { maxPages: 1, backfillDays: 7, now });
+    expect(result).toMatchObject({ status: "completed", accepted: 1, quarantined: 1, deleted: 0 });
+    const quarantine = await db.prepare("SELECT point_name,error_code,occurrence_count FROM google_health_sync_quarantine WHERE firebase_uid=?")
+      .bind(uid).first<any>();
+    expect(quarantine).toMatchObject({ point_name: "bad-point", error_code: "invalid_steps", occurrence_count: 1 });
+  });
+
   it("covers extreme sleep civil offsets but persists only authoritative physical-window sessions", async () => {
     await connect();
     const endAt = now - 5 * 60_000;

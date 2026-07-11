@@ -63,11 +63,13 @@ final class RemoteAIService {
     }
 
     private var lastSyncedProfile: UserProfile?
+    private var lastSyncedCivilTimeZoneId: String?
 
     /// Best-effort: pushes the local profile to the worker once per session so
     /// the coach system prompt can personalize (name, units, goals).
     func syncProfileIfNeeded(_ profile: UserProfile) async {
-        guard lastSyncedProfile != profile else { return }
+        let civilTimeZoneId = TimeZone.current.identifier
+        guard lastSyncedProfile != profile || lastSyncedCivilTimeZoneId != civilTimeZoneId else { return }
         struct Payload: Encodable {
             let name: String?
             let gender: String?
@@ -88,7 +90,10 @@ final class RemoteAIService {
             let coachPersonality: String
             let units: String
         }
-        struct Body: Encodable { let profile: Payload }
+        struct Body: Encodable {
+            let profile: Payload
+            let civilTimeZoneId: String
+        }
         struct Resp: Decodable { let ok: Bool }
         let payload = Payload(
             name: profile.name.isEmpty ? nil : profile.name,
@@ -109,8 +114,12 @@ final class RemoteAIService {
             units: "metric"
         )
         do {
-            let _: Resp = try await api.patch("/v1/users/me", body: Body(profile: payload))
+            let _: Resp = try await api.patch(
+                "/v1/users/me",
+                body: Body(profile: payload, civilTimeZoneId: civilTimeZoneId)
+            )
             lastSyncedProfile = profile
+            lastSyncedCivilTimeZoneId = civilTimeZoneId
         } catch {
             // Non-fatal — the chat still works, just less personalized.
         }
