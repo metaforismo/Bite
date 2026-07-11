@@ -43,6 +43,7 @@ export const PRIVACY_TABLE_REGISTRY = define([
   { table: "activity_status", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 220 },
   { table: "cycle_entries", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 230 },
   { table: "health_observations", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 240 },
+  { table: "health_civil_observations", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 245 },
   { table: "bio_age_snapshots", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 250 },
   { table: "memories", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 260 },
   { table: "check_ins", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 270 },
@@ -57,4 +58,4 @@ export type PrivacyTableName = (typeof PRIVACY_TABLE_REGISTRY)[number]["table"];
 export const PRIVACY_TABLE_BY_NAME: ReadonlyMap<PrivacyTableName, PrivacyTableDefinition> =
   new Map(PRIVACY_TABLE_REGISTRY.map((entry) => [entry.table, entry]));
 
-export const LEGACY_USER_SCOPED_TABLE_COUNT = 28;
+export const LEGACY_USER_SCOPED_TABLE_COUNT = 29;

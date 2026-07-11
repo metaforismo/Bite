@@ -55,6 +55,9 @@ export const healthObservations = sqliteTable("health_observations", {
   granularity: text("granularity").notNull(),
   physicalStartAt: integer("physical_start_at", { mode: "number" }).notNull(),
   physicalEndAt: integer("physical_end_at", { mode: "number" }).notNull(),
+  // Present for session children such as sleep stages. Reconciliation uses
+  // the parent session boundary so a crossing-window session is atomic.
+  providerSessionEndAt: integer("provider_session_end_at", { mode: "number" }),
   timeZoneStartId: text("time_zone_start_id"),
   timeZoneEndId: text("time_zone_end_id"),
   localOffsetStartMinutes: integer("local_offset_start_minutes").notNull(),
@@ -76,6 +79,26 @@ export const healthObservations = sqliteTable("health_observations", {
   index("health_observation_metric_time_idx").on(
     table.firebaseUid, table.metric, table.physicalStartAt
   ),
+]);
+
+// Daily provider facts whose official contract contains a user civil Date but
+// no physical instant or UTC offset. Keeping them separate prevents fabricated
+// midnight timestamps and makes temporal semantics explicit.
+export const healthCivilObservations = sqliteTable("health_civil_observations", {
+  id: text("id").primaryKey(), firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  provider: text("provider").notNull(), sourceFamily: text("source_family").notNull(),
+  sourceOriginId: text("source_origin_id").notNull(), sourceApp: text("source_app").notNull(),
+  deviceModel: text("device_model"), recordingMethod: text("recording_method").notNull(),
+  providerField: text("provider_field").notNull(), measurementProtocol: text("measurement_protocol").notNull(),
+  physiologicalContext: text("physiological_context").notNull(), providerAlgorithmVersion: text("provider_algorithm_version"),
+  externalId: text("external_id").notNull(), revision: integer("revision").notNull(), metric: text("metric").notNull(),
+  statistic: text("statistic").notNull(), value: real("value"), unit: text("unit").notNull(), civilDate: text("civil_date").notNull(),
+  syncedAt: integer("synced_at", { mode: "number" }).notNull(), ingestedAt: integer("ingested_at", { mode: "number" }).notNull(),
+  missingReason: text("missing_reason"), deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+  qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"), payloadDigest: text("payload_digest").notNull(),
+}, (table) => [
+  uniqueIndex("health_civil_observation_revision_unique").on(table.firebaseUid, table.provider, table.externalId, table.providerField, table.revision),
+  index("health_civil_observation_metric_date_idx").on(table.firebaseUid, table.metric, table.civilDate),
 ]);
 
 // ---------------------------------------------------------------------------
@@ -657,6 +680,7 @@ export type NewJournalTag = typeof journalTags.$inferInsert;
 export const tables = {
   users,
   healthObservations,
+  healthCivilObservations,
   googleHealthOauthAttempts,
   googleHealthConnections,
   googleHealthSyncCheckpoints,

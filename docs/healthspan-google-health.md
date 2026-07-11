@@ -44,6 +44,13 @@ active energy/minutes, sedentary periods, exercise, heart-rate zones, VO2 max,
 weight, and body fat. Data is available only after the device syncs through
 Google's app, so every UI must show measurement time and sync freshness.
 
+Bite currently imports physical-time steps, heart rate, weight, body fat and
+sleep-stage segments, plus civil-only daily resting heart rate and daily HRV.
+The latter live in a separate civil-date model; sync time is not presented as
+measurement time. `DataSource` application, platform, recording method and
+device display name are retained as provenance. A display name is not proof of
+a particular retail device model.
+
 The public type index does **not** expose Fitbit's proprietary Readiness,
 Resilience, Cardio Load, Target Cardio Load, or Sleep Score as importable data
 types. Bite must not promise to import those scores. It may later compute
@@ -128,6 +135,14 @@ warned; older than 72 hours suppresses the trend. The data-quality score is not
 clinical confidence. Latest revisions, tombstones, missing values, true zero,
 overlap, source conflicts, coverage, input digests, and evidence counts remain
 visible in the response.
+
+The iOS Biology screen consumes that endpoint directly. It renders each domain
+as `More data`, `Early`, `Established`, `Stale`, or `Choose source`, preserves
+provider and device provenance, and labels median direction as non-clinical.
+Transport or authentication failures are shown as temporarily unavailable and
+are never converted into zero, insufficient biology, or a synthetic score.
+The UI deliberately does not derive biological age, pace of aging, Recovery,
+or a composite from the eligibility payload.
 
 ## Google connection sequence
 
