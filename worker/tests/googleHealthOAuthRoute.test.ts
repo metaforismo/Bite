@@ -21,6 +21,7 @@ beforeAll(async () => {
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_oauth_attempts (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, state_hash text NOT NULL UNIQUE, encrypted_code_verifier text NOT NULL, requested_scopes_json text NOT NULL, status text NOT NULL, created_at integer NOT NULL, expires_at integer NOT NULL, claimed_at integer, completed_at integer, error_code text);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS google_health_oauth_one_pending_per_user_idx ON google_health_oauth_attempts (firebase_uid) WHERE status = 'pending';");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_connections (firebase_uid text PRIMARY KEY NOT NULL, health_user_id text NOT NULL UNIQUE, encrypted_access_token text NOT NULL, encrypted_refresh_token text NOT NULL, access_token_expires_at integer NOT NULL, granted_scopes_json text NOT NULL, status text NOT NULL, token_version integer DEFAULT 1 NOT NULL, connected_at integer NOT NULL, updated_at integer NOT NULL, last_refresh_at integer, last_sync_at integer, error_code text, revocation_requested_at integer);");
+  await db.exec("CREATE TABLE IF NOT EXISTS google_health_device_caches (firebase_uid text PRIMARY KEY NOT NULL, devices_json text NOT NULL, fetched_at integer NOT NULL, expires_at integer NOT NULL);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_checkpoints (firebase_uid text NOT NULL, data_type text NOT NULL, high_watermark_at integer, scan_id text, window_start_at integer, window_end_at integer, page_token text, status text DEFAULT 'idle' NOT NULL, lease_owner text, lease_expires_at integer, consecutive_failures integer DEFAULT 0 NOT NULL, next_attempt_at integer, next_poll_at integer, last_success_at integer, last_error_code text, quarantined_count integer DEFAULT 0 NOT NULL, updated_at integer NOT NULL, PRIMARY KEY(firebase_uid,data_type));");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_seen (firebase_uid text NOT NULL, data_type text NOT NULL, scan_id text NOT NULL, external_id text NOT NULL, provider_field text NOT NULL, PRIMARY KEY(firebase_uid,data_type,scan_id,external_id,provider_field));");
 });
@@ -31,6 +32,7 @@ afterEach(async () => {
   const db = (env as unknown as { DB: D1Database }).DB;
   await db.prepare("DELETE FROM google_health_oauth_attempts").run();
   await db.prepare("DELETE FROM google_health_connections").run();
+  await db.prepare("DELETE FROM google_health_device_caches").run();
   await db.prepare("DELETE FROM google_health_sync_seen").run();
   await db.prepare("DELETE FROM google_health_sync_checkpoints").run();
   await db.prepare("DELETE FROM health_observations").run();
@@ -270,7 +272,7 @@ describe("Google Health OAuth routes", () => {
     expect(await status.json()).toMatchObject({
       status: "connected",
       grantedScopes: [GOOGLE_HEALTH_SCOPES[2]],
-      missingScopes: [GOOGLE_HEALTH_SCOPES[0], GOOGLE_HEALTH_SCOPES[1]],
+      missingScopes: [GOOGLE_HEALTH_SCOPES[0], GOOGLE_HEALTH_SCOPES[1], GOOGLE_HEALTH_SCOPES[3]],
     });
     const row = await (env as unknown as { DB: D1Database }).DB.prepare(
       "SELECT encrypted_access_token, encrypted_refresh_token FROM google_health_connections WHERE firebase_uid = ?"

@@ -34,6 +34,10 @@ struct GoogleHealthSettingsView: View {
                 }
             }
 
+            if case .connected = model.phase {
+                pairedDevicesSection
+            }
+
             Section("How it works") {
                 Text("Fitbit first syncs through the Fitbit app to the connected Google account; this is not a live device stream. Bite imports supported steps, heart rate, daily resting heart rate and HRV, weight, body fat, and sleep records. It preserves source, civil dates, timestamps, revisions, and deletions so Apple and Google records are not blindly added together. Availability depends on what Fitbit and Google provide for your account and device.")
                     .font(.footnote)
@@ -61,6 +65,71 @@ struct GoogleHealthSettingsView: View {
         } message: {
             Text("Bite will revoke its Google access and delete health observations imported from Google. Data in Google Health and Fitbit is not deleted.")
         }
+    }
+
+    @ViewBuilder
+    private var pairedDevicesSection: some View {
+        Section {
+            switch model.devicesPhase {
+            case .idle, .loading:
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading paired devices…").foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("Loading paired Fitbit devices")
+            case .unavailable(let message):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await model.loadPairedDevices() } }
+                }
+            case .loaded(let inventory):
+                if inventory.devices.isEmpty {
+                    Text("No paired Fitbit device was returned by Google for this account.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(inventory.devices) { device in
+                        deviceRow(device, cacheStatus: inventory.status)
+                    }
+                }
+            }
+        } header: {
+            Text("Paired devices")
+        } footer: {
+            Text("Device details come from Google. Bite never displays or stores a Bluetooth or Wi-Fi hardware address.")
+        }
+    }
+
+    private func deviceRow(_ device: PairedHealthDevicesDTO.Device, cacheStatus: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "watch.analog")
+                .foregroundStyle(.biteRed)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(device.productName ?? "Fitbit device").font(.headline)
+                Text(deviceDetail(device, cacheStatus: cacheStatus))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if let battery = device.batteryPercent {
+                Text(battery, format: .number.precision(.fractionLength(0)))
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .accessibilityLabel("Battery \(battery.formatted(.number.precision(.fractionLength(0)))) percent")
+                Text("%").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func deviceDetail(_ device: PairedHealthDevicesDTO.Device, cacheStatus: String) -> String {
+        var parts: [String] = []
+        if device.deviceType != "unknown" { parts.append(device.deviceType.replacingOccurrences(of: "_", with: " ").capitalized) }
+        if let date = device.lastSyncDate { parts.append("Synced \(date.formatted(.relative(presentation: .named)))") }
+        if cacheStatus == "stale" { parts.append("Cached details") }
+        return parts.isEmpty ? "Device details limited by Google" : parts.joined(separator: " · ")
     }
 
     @ViewBuilder

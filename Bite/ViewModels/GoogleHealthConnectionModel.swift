@@ -4,6 +4,12 @@ import Observation
 @MainActor
 @Observable
 final class GoogleHealthConnectionModel {
+    enum DevicesPhase: Equatable {
+        case idle
+        case loading
+        case loaded(PairedHealthDevicesDTO)
+        case unavailable(String)
+    }
     enum Phase: Equatable {
         case idle
         case loading
@@ -19,10 +25,12 @@ final class GoogleHealthConnectionModel {
     private(set) var phase: Phase = .idle
     private(set) var isSyncing = false
     private(set) var syncMessage: String?
+    private(set) var devicesPhase: DevicesPhase = .idle
 
     private let client: GoogleHealthConnectionClient
     private let authorizer: any GoogleHealthAuthorizing
     private var requestGeneration = 0
+    private var devicesGeneration = 0
 
     init(
         client: GoogleHealthConnectionClient,
@@ -55,6 +63,37 @@ final class GoogleHealthConnectionModel {
         let failureFallback = stablePhaseForCancellation
         phase = .loading
         await fetchAuthoritativeStatus(generation: generation, failureFallback: failureFallback)
+        if case .connected = phase { await loadPairedDevices() }
+    }
+
+    func loadPairedDevices() async {
+        guard case .connected = phase else {
+            devicesPhase = .idle
+            return
+        }
+        devicesGeneration += 1
+        let request = devicesGeneration
+        let previous = devicesPhase
+        devicesPhase = .loading
+        do {
+            let response = try await client.fetchPairedDevices()
+            guard request == devicesGeneration else { return }
+            guard response.schemaVersion == 1 else {
+                devicesPhase = .unavailable("Device data uses a newer format. Update Bite to view it.")
+                return
+            }
+            devicesPhase = .loaded(response)
+        } catch is CancellationError {
+            guard request == devicesGeneration else { return }
+            switch previous {
+            case .loading: devicesPhase = .idle
+            default: devicesPhase = previous
+            }
+            return
+        } catch {
+            guard request == devicesGeneration else { return }
+            devicesPhase = .unavailable("Paired device details aren’t available right now.")
+        }
     }
 
     func connect() async {
@@ -124,6 +163,7 @@ final class GoogleHealthConnectionModel {
                 syncMessage = "Processed \(response.pagesUsed) page\(response.pagesUsed == 1 ? "" : "s"), imported \(accepted) changes\(deleted > 0 ? " and removed \(deleted) deleted records" : "")."
             }
             await fetchAuthoritativeStatus(generation: generation, failureFallback: phase)
+            if case .connected = phase { await loadPairedDevices() }
         } catch {
             guard generation == requestGeneration else { return }
             syncMessage = Self.userFacingMessage(for: error)
@@ -144,6 +184,7 @@ final class GoogleHealthConnectionModel {
                     return
                 }
                 phase = .disconnected
+                devicesPhase = .idle
             case .revocationPending:
                 let status = try? await client.fetchStatus()
                 guard generation == requestGeneration else { return }

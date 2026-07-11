@@ -14,6 +14,8 @@ import v2Route from "./routes/v2";
 import healthObservationsRoute from "./routes/health-observations";
 import googleHealthSyncRoute from "./routes/google-health-sync";
 import healthTrendsRoute from "./routes/health-trends";
+import googleHealthDevicesRoute from "./routes/google-health-devices";
+import healthPresentationRoute from "./routes/health-presentation";
 import privacyRoute from "./routes/privacy";
 import { cleanupExpiredPrivacyExports, runDuePrivacyJobs } from "./privacy/runner";
 import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
@@ -82,6 +84,8 @@ v1.route("/", healthObservationsRoute);
 v1.route("/", googleHealthAuthenticatedRoutes);
 v1.route("/", googleHealthSyncRoute);
 v1.route("/", healthTrendsRoute);
+v1.route("/", googleHealthDevicesRoute);
+v1.route("/", healthPresentationRoute);
 v1.route("/", privacyRoute);
 app.route("/v1", v1);
 

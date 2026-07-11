@@ -20,6 +20,7 @@ struct TodayView: View {
     @State private var steps: Int? = nil
     @State private var activeEnergyKcal: Double? = nil
     @State private var healthSnapshot: HealthSnapshot?
+    @State private var unifiedHealth = UnifiedHealthPresentationModel()
     @State private var dailyInsight: String? = nil
     @State private var showingSleepDetail = false
     @State private var showingSettings = false
@@ -38,6 +39,11 @@ struct TodayView: View {
                 date
                 statusPills
                 dashboardSection(projection)
+                UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 4) {
+                    Task { await unifiedHealth.load() }
+                }
+                .padding(.horizontal, 20)
+                .accessibilityIdentifier("today.unifiedHealth")
                 if let healthSnapshot {
                     HealthSignalQualityCard(quality: HealthSignalQuality(snapshot: healthSnapshot))
                         .padding(.horizontal, 20)
@@ -52,7 +58,11 @@ struct TodayView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .contentMargins(.bottom, 12, for: .scrollContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await refresh() }
+        .task {
+            async let localRefresh: Void = refresh()
+            async let unifiedRefresh: Void = unifiedHealth.load()
+            _ = await (localRefresh, unifiedRefresh)
+        }
         .onChange(of: projection) { _, newValue in writeWidgetSnapshot(projection: newValue) }
         .sheet(isPresented: $showingSleepDetail) {
             SleepDetailView(
@@ -185,8 +195,13 @@ struct TodayView: View {
 
     private func dashboardSection(_ projection: TodayDashboardProjection) -> some View {
         let nutritionProgress = projection.nutritionProgress(goalKcal: userProfile.calorieGoal)
-        let sleepProgress = sleepHours.map { min(1, $0 / 8.0) }
-        let activityProgress = steps.map { min(1, Double($0) / 10_000.0) }
+        // Prefer a future validated server total, but never infer total sleep
+        // by adding stages on-device. Until that aggregate exists, measured
+        // HealthKit duration remains a clearly attributed local fallback.
+        let selectedSleep = unifiedHealth.metric("sleep_duration")
+        let selectedSteps = unifiedHealth.metric("steps")
+        let remoteSleepAvailable = selectedSleep?.isAvailable == true
+        let remoteStepsAvailable = selectedSteps?.isAvailable == true
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("TODAY DASHBOARD")
@@ -215,12 +230,12 @@ struct TodayView: View {
 
                 DashboardMetricCard(
                     title: "Sleep",
-                    value: sleepHours.map { String(format: "%.1f", $0) } ?? "—",
-                    unit: "h",
-                    subtitle: sleepProgress.map { $0 >= 0.85 ? "Goal hit" : "Below target" } ?? "No readable data",
-                    status: sleepProgress.map { $0 >= 0.85 ? "Good" : "Catch up" } ?? "Unavailable",
+                    value: remoteSleepAvailable ? (selectedSleep?.numberText ?? "—") : (sleepHours.map { String(format: "%.1f", $0) } ?? "—"),
+                    unit: remoteSleepAvailable ? (selectedSleep?.unit ?? "") : (sleepHours == nil ? "" : "h"),
+                    subtitle: remoteSleepAvailable ? presentationSubtitle(selectedSleep) : localFallbackSubtitle(metric: selectedSleep, hasValue: sleepHours != nil),
+                    status: remoteSleepAvailable ? presentationStatus(selectedSleep) : localFallbackStatus(hasValue: sleepHours != nil),
                     color: .biteRingSleep,
-                    progress: sleepProgress,
+                    progress: nil,
                     trend: []
                 ) {
                     showingSleepDetail = true
@@ -241,12 +256,12 @@ struct TodayView: View {
 
                 DashboardMetricCard(
                     title: "Activity",
-                    value: steps.map(String.init) ?? "—",
-                    unit: "steps",
-                    subtitle: activeEnergyKcal.map { "\(Int($0)) active kcal" } ?? "No activity yet",
-                    status: activityProgress.map { $0 >= 0.8 ? "Moving" : "Build up" } ?? "Unavailable",
+                    value: remoteStepsAvailable ? (selectedSteps?.numberText ?? "—") : (steps.map(String.init) ?? "—"),
+                    unit: remoteStepsAvailable ? (selectedSteps?.unit ?? "") : (steps == nil ? "" : "steps"),
+                    subtitle: remoteStepsAvailable ? presentationSubtitle(selectedSteps) : localActivityFallbackSubtitle(metric: selectedSteps),
+                    status: remoteStepsAvailable ? presentationStatus(selectedSteps) : localFallbackStatus(hasValue: steps != nil),
                     color: .biteCarbs,
-                    progress: activityProgress,
+                    progress: nil,
                     trend: []
                 ) {
                     router.openChat(prefill: "What activity should I do today based on my recovery and goal?")
@@ -254,6 +269,51 @@ struct TodayView: View {
             }
         }
         .padding(.horizontal, 20)
+    }
+
+    private func presentationSubtitle(_ metric: UnifiedHealthMetricDTO?) -> String {
+        guard let metric else { return "Selecting best source" }
+        if metric.isConflict { return "Sources disagree — not combined" }
+        if metric.hasResolvedSourceDisagreement {
+            return "\(metric.selectedSource?.displayName ?? "Preferred source") · sources disagree"
+        }
+        return metric.selectedSource?.displayName ?? "No source observation"
+    }
+
+    private func presentationStatus(_ metric: UnifiedHealthMetricDTO?) -> String {
+        guard let metric else { return "Loading" }
+        if metric.isConflict { return "Conflict" }
+        guard metric.isAvailable else { return "Unavailable" }
+        return metric.freshness == "fresh" ? "Current" : "Stale"
+    }
+
+    private func localFallbackSubtitle(metric: UnifiedHealthMetricDTO?, hasValue: Bool) -> String {
+        guard hasValue else { return "No on-device Apple Health value" }
+        if metric?.isConflict == true { return "On-device Apple Health · unified sources conflict" }
+        switch unifiedHealth.phase {
+        case .idle, .loading, .unavailable:
+            return "On-device Apple Health · pending sync"
+        case .loaded:
+            return "On-device Apple Health"
+        }
+    }
+
+    private func localActivityFallbackSubtitle(metric: UnifiedHealthMetricDTO?) -> String {
+        guard steps != nil else { return "No on-device Apple Health value" }
+        if metric?.isConflict == true { return "On-device Apple Health · unified sources conflict" }
+        let pending: Bool
+        switch unifiedHealth.phase {
+        case .idle, .loading, .unavailable: pending = true
+        case .loaded: pending = false
+        }
+        if let activeEnergyKcal {
+            return "On-device Apple Health · \(Int(activeEnergyKcal)) active kcal\(pending ? " · pending sync" : "")"
+        }
+        return "On-device Apple Health\(pending ? " · pending sync" : "")"
+    }
+
+    private func localFallbackStatus(hasValue: Bool) -> String {
+        hasValue ? "Local" : "Unavailable"
     }
 
     private var coachBriefSection: some View {

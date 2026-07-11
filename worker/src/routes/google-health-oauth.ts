@@ -3,6 +3,7 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   googleHealthConnections,
+  googleHealthDeviceCaches,
   googleHealthOauthAttempts,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,
@@ -41,7 +42,7 @@ googleHealthAuthenticatedRoutes.post("/integrations/google-health/authorization-
   const now = Date.now();
   const db = drizzle(c.env.DB);
   await db.insert(users).values({ firebaseUid: uid, createdAt: now }).onConflictDoNothing();
-  const connection = (await db.select({ status: googleHealthConnections.status })
+  const connection = (await db.select({ status: googleHealthConnections.status, grantedScopesJSON: googleHealthConnections.grantedScopesJSON })
     .from(googleHealthConnections).where(eq(googleHealthConnections.firebaseUid, uid)).limit(1))[0];
   if (connection?.status === "revocation_pending") {
     return c.json({ error: "revocation_in_progress" }, 409);
@@ -94,6 +95,7 @@ googleHealthAuthenticatedRoutes.post("/integrations/google-health/authorization-
   return c.json({
     authorizationURL: googleAuthorizationURL(
       c.env, state, codeChallenge, !connection || connection.status === "reauthorization_required"
+        || GOOGLE_HEALTH_SCOPES.some((scope) => !parseScopes(connection.grantedScopesJSON).includes(scope))
     ),
     attemptID,
     expiresAt,
@@ -112,12 +114,14 @@ googleHealthAuthenticatedRoutes.get("/integrations/google-health", async (c) => 
   }).from(googleHealthConnections).where(eq(googleHealthConnections.firebaseUid, uid)).limit(1))[0];
   if (!row) return c.json(disconnectedStatus());
   const grantedScopes = parseScopes(row.grantedScopesJSON);
+  const missingScopes = GOOGLE_HEALTH_SCOPES.filter((scope) => !grantedScopes.includes(scope));
   return c.json({
     status: row.status,
     connectedAt: row.connectedAt,
     lastSyncAt: row.lastSyncAt,
     grantedScopes,
-    missingScopes: GOOGLE_HEALTH_SCOPES.filter((scope) => !grantedScopes.includes(scope)),
+    missingScopes,
+    reauthorizationRequired: row.status === "reauthorization_required" || missingScopes.length > 0,
     errorCode: row.errorCode,
   });
 });
@@ -174,6 +178,7 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
   // different Google account could be linked under the same Bite identity.
   await db.delete(googleHealthSyncSeen).where(eq(googleHealthSyncSeen.firebaseUid, uid));
   await db.delete(googleHealthSyncCheckpoints).where(eq(googleHealthSyncCheckpoints.firebaseUid, uid));
+  await db.delete(googleHealthDeviceCaches).where(eq(googleHealthDeviceCaches.firebaseUid, uid));
 
   if (!row) return c.json({
     status: "disconnected", deletedImportedData: deleteImportedData, googleRevocationConfirmed: true,
@@ -449,6 +454,7 @@ function disconnectedStatus() {
     lastSyncAt: null,
     grantedScopes: [] as string[],
     missingScopes: [...GOOGLE_HEALTH_SCOPES],
+    reauthorizationRequired: false,
     errorCode: null,
   };
 }
