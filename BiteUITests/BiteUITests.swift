@@ -18,8 +18,31 @@ final class BiteUITests: XCTestCase {
 
         let biology = app.buttons["homeTab.biology"]
         XCTAssertTrue(biology.waitForExistence(timeout: 8))
-        XCTAssertTrue(waitUntilHittable(biology, timeout: 8))
-        biology.tap()
+        XCTAssertEqual(biology.label, "Biology")
+
+        if waitUntilHittable(biology, timeout: 8) {
+            biology.tap()
+        } else {
+            let elementFrame = biology.frame
+            let windowFrame = app.windows.firstMatch.frame
+            // The observed iOS 26.2 infrastructure failure invalidates the
+            // entire window geometry. An invalid element inside a healthy
+            // window is an app accessibility regression and must still fail.
+            let hasProvenGeometryBug = isInvalidAccessibilityFrame(windowFrame)
+            guard hasProvenGeometryBug else {
+                XCTFail("Biology was not hittable despite valid accessibility geometry: \(elementFrame)")
+                return
+            }
+
+            XCTContext.runActivity(named: "iOS 26 simulator accessibility geometry fallback") { activity in
+                let evidence = "Biology frame: \(elementFrame)\nWindow frame: \(windowFrame)"
+                let attachment = XCTAttachment(data: Data(evidence.utf8), uniformTypeIdentifier: "public.plain-text")
+                attachment.name = "Invalid accessibility geometry"
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.94)).tap()
+            }
+        }
         XCTAssertTrue(app.descendants(matching: .any)["biology.unifiedHealth"].waitForExistence(timeout: 8))
         XCTAssertTrue(biology.isSelected)
     }
@@ -59,6 +82,15 @@ final class BiteUITests: XCTestCase {
         let predicate = NSPredicate(format: "isHittable == true")
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func isInvalidAccessibilityFrame(_ frame: CGRect) -> Bool {
+        !frame.origin.x.isFinite
+            || !frame.origin.y.isFinite
+            || !frame.size.width.isFinite
+            || !frame.size.height.isFinite
+            || frame.size.width <= 0
+            || frame.size.height <= 0
     }
 
     func testLaunchPerformance() throws {
