@@ -139,7 +139,11 @@ struct BiteApp: App {
                 _ = try? await AppleHealthSyncService.shared.sync(profile: userProfile)
             }
         }
+        #if DEBUG
+        .modelContainer(isUITesting ? BiteModelContainer.uiTesting : BiteModelContainer.shared)
+        #else
         .modelContainer(BiteModelContainer.shared)
+        #endif
     }
 
     private var launchScreen: some View {
