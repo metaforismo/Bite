@@ -35,6 +35,8 @@ export default defineConfig({
             "test-privacy-subject-hmac-key-32-bytes-minimum",
           ABUSE_HMAC_KEY:
             "test-abuse-hmac-key-independent-32-bytes-minimum",
+          GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION:
+            "Bearer test-google-health-webhook-secret",
         },
       },
     }),

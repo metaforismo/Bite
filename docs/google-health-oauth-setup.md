@@ -51,6 +51,7 @@ Set secrets without writing them to a tracked file:
 ```sh
 wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
 openssl rand -hex 32 | wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY
+printf 'Bearer %s' "$(openssl rand -hex 32)" | wrangler secret put GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION
 ```
 
 The Google token key is intentionally separate from
@@ -58,7 +59,7 @@ The Google token key is intentionally separate from
 separation and authenticated context for the user, secret type, key version,
 and authorization attempt or connection.
 
-Apply all migrations through `0016_google_health_physiology_metadata.sql`, then deploy. The Worker refuses placeholder
+Apply all migrations through `0017_google_health_webhook_inbox.sql`, then deploy. The Worker refuses placeholder
 client IDs, non-HTTPS callbacks, callback path changes, URL credentials, custom
 ports, or an unexpected iOS callback scheme.
 
@@ -89,6 +90,45 @@ ports, or an unexpected iOS callback scheme.
   blocks token use and deletes imported Google observations. If Google is
   temporarily unavailable, encrypted revocation material remains in a
   `revocation_pending` row for retry; Bite does not claim remote revocation.
+
+## Signed webhook subscriber
+
+Register the public HTTPS endpoint `/webhooks/google-health` as a Google Health
+subscriber and configure `endpointAuthorization.secret` to the exact value in
+the Worker secret `GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION`. Never store that value
+in `wrangler.toml`, Xcode, logs, or acceptance artifacts. The endpoint implements
+Google's mandatory two-call challenge: the authorized verification request
+returns 201 and the same request without credentials returns 401.
+
+For data notifications, Bite verifies both the exact Authorization value and
+the `GOOGLE-HEALTH-API-SIGNATURE` over the unmodified raw body. The verifier
+fetches only Google's fixed HTTPS keyset URL, accepts enabled TINK-prefixed
+ECDSA-P256 public keys, refreshes once for a rotated unknown key, bounds the
+keyset and request bodies, and fails closed if verification is unavailable.
+Verified notifications are acknowledged with 204 after a privacy-minimized,
+idempotent D1 inbox insert. Raw payloads, Google health user IDs and subscription
+names are not retained in the inbox. A bounded minute cron reconciles the exact
+physical interval asynchronously; duplicate deliveries cannot create duplicate
+work. Disconnect and account deletion remove/fence all queued webhook work.
+
+Official references:
+
+- [Google Health webhook subscriptions](https://developers.google.com/health/webhooks)
+- [Create subscriber](https://developers.google.com/health/reference/rest/v4/projects.subscribers/create)
+- [Official rotating public keyset](https://www.gstatic.com/googlehealthapi/webhooks/webhooks_public_keyset.json)
+
+Rotate the endpoint Authorization secret in this exact order:
+
+1. copy the currently deployed `GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION` into
+   `GOOGLE_HEALTH_WEBHOOK_PREVIOUS_AUTHORIZATION` and deploy;
+2. generate and deploy a new `GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION`, while the
+   previous value remains accepted;
+3. patch Google's subscriber `endpointAuthorization` to the new exact value
+   and confirm its authorized/unauthorized verification handshake succeeds;
+4. remove `GOOGLE_HEALTH_WEBHOOK_PREVIOUS_AUTHORIZATION` and deploy again.
+
+Never remove the prior value before Google confirms the subscriber patch, and
+never retain it after the rotation has been verified.
 
 The initial sync deliberately uses raw `dataPoints.list`, not `:reconcile`,
 because raw points retain `DataSource` device/application/platform lineage.

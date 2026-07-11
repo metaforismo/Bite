@@ -39,7 +39,8 @@ export async function syncGoogleHealthDataType(
   env: Env,
   uid: string,
   dataType: GoogleHealthSyncDataType,
-  options: { maxPages: number; backfillDays: number; rescanDays?: number; now?: number }
+  options: { maxPages: number; backfillDays: number; rescanDays?: number; now?: number;
+    targetedWindow?: { startAt: number; endAt: number; checkpointKey: string } }
 ): Promise<GoogleHealthSyncResult> {
   if (await hasActiveDeletion(env, uid)) {
     return {
@@ -48,22 +49,23 @@ export async function syncGoogleHealthDataType(
     };
   }
   const now = options.now ?? Date.now();
+  const checkpointDataType = options.targetedWindow?.checkpointKey ?? dataType;
   const db = drizzle(env.DB);
   await db.insert(googleHealthSyncCheckpoints).values({
-    firebaseUid: uid, dataType, status: "idle", consecutiveFailures: 0, updatedAt: now,
+    firebaseUid: uid, dataType: checkpointDataType, status: "idle", consecutiveFailures: 0, updatedAt: now,
   }).onConflictDoNothing();
   const leaseOwner = crypto.randomUUID();
   const claimed = await db.update(googleHealthSyncCheckpoints).set({
     status: "running", leaseOwner, leaseExpiresAt: now + LEASE_MS, updatedAt: now,
   }).where(and(
     eq(googleHealthSyncCheckpoints.firebaseUid, uid),
-    eq(googleHealthSyncCheckpoints.dataType, dataType),
+    eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
     or(isNull(googleHealthSyncCheckpoints.leaseExpiresAt), lte(googleHealthSyncCheckpoints.leaseExpiresAt, now)),
     or(isNull(googleHealthSyncCheckpoints.nextAttemptAt), lte(googleHealthSyncCheckpoints.nextAttemptAt, now))
   )).returning();
   if (claimed.length === 0) {
     const current = (await db.select().from(googleHealthSyncCheckpoints).where(and(
-      eq(googleHealthSyncCheckpoints.firebaseUid, uid), eq(googleHealthSyncCheckpoints.dataType, dataType)
+      eq(googleHealthSyncCheckpoints.firebaseUid, uid), eq(googleHealthSyncCheckpoints.dataType, checkpointDataType)
     )).limit(1))[0];
     return {
       dataType,
@@ -75,12 +77,12 @@ export async function syncGoogleHealthDataType(
 
   let checkpoint = claimed[0];
   if (!checkpoint.scanId || checkpoint.windowStartAt === null || checkpoint.windowEndAt === null) {
-    const windowEndAt = now - SAFETY_LAG_MS;
+    const windowEndAt = options.targetedWindow?.endAt ?? now - SAFETY_LAG_MS;
     const initialStart = windowEndAt - Math.min(Math.max(options.backfillDays, 1), 90) * DAY_MS;
     const repairStart = options.rescanDays
       ? windowEndAt - Math.min(Math.max(options.rescanDays, 1), 90) * DAY_MS
       : null;
-    const windowStartAt = repairStart ?? (checkpoint.highWatermarkAt === null
+    const windowStartAt = options.targetedWindow?.startAt ?? repairStart ?? (checkpoint.highWatermarkAt === null
       ? initialStart
       : Math.max(checkpoint.highWatermarkAt - OVERLAP_MS, windowEndAt - 90 * DAY_MS));
     const scanId = crypto.randomUUID();
@@ -89,7 +91,7 @@ export async function syncGoogleHealthDataType(
       leaseExpiresAt: now + LEASE_MS, updatedAt: now,
     }).where(and(
       eq(googleHealthSyncCheckpoints.firebaseUid, uid),
-      eq(googleHealthSyncCheckpoints.dataType, dataType),
+      eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
       eq(googleHealthSyncCheckpoints.leaseOwner, leaseOwner)
     )).returning();
     if (initialized.length === 0) return empty(dataType, "busy");
@@ -115,7 +117,7 @@ export async function syncGoogleHealthDataType(
       for (const raw of page.dataPoints) {
         try {
           if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType as Extract<GoogleHealthSyncDataType, `daily-${string}`>, raw, now));
-          else if (dataType !== "sleep" || sleepSessionIsInPhysicalWindow(raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
+          else if (!isSessionDataType(dataType) || sessionIsInPhysicalWindow(dataType, raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
             observations.push(...await mapGoogleHealthDataPoint(dataType, raw, now));
           }
         } catch (error) {
@@ -124,7 +126,7 @@ export async function syncGoogleHealthDataType(
           quarantined += 1;
         }
       }
-      const fence = { dataType, scanId: checkpoint.scanId!, leaseOwner };
+      const fence = { dataType, checkpointDataType, scanId: checkpoint.scanId!, leaseOwner };
       const writes = await persistGoogleObservations(env.DB, uid, observations, now, fence);
       const civilWrites = await persistGoogleCivilObservations(env.DB, uid, civilObservations, now, fence);
       accepted += writes.accepted + civilWrites.accepted;
@@ -137,7 +139,7 @@ export async function syncGoogleHealthDataType(
           pageToken: page.nextPageToken, quarantinedCount: quarantined, leaseExpiresAt: now + LEASE_MS, updatedAt: now,
         }).where(and(
           eq(googleHealthSyncCheckpoints.firebaseUid, uid),
-          eq(googleHealthSyncCheckpoints.dataType, dataType),
+          eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
           eq(googleHealthSyncCheckpoints.leaseOwner, leaseOwner),
           eq(googleHealthSyncCheckpoints.scanId, checkpoint.scanId!)
         )).returning();
@@ -152,6 +154,22 @@ export async function syncGoogleHealthDataType(
       deleted = quarantined > 0 ? 0 : civilType
         ? await tombstoneAbsentGoogleCivilObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence)
         : await tombstoneAbsentGoogleObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence);
+      // Clear membership while the scan lease is still authoritative. If the
+      // Worker crashes immediately afterwards, the unchanged checkpoint
+      // safely replays the final page and reconstructs membership.
+      await clearGoogleScanMembership(env.DB, uid, dataType, checkpoint.scanId!);
+      if (!await checkpointFenceExists(env.DB, uid, checkpointDataType, checkpoint.scanId!, leaseOwner)) {
+        throw new Error("sync_lease_lost");
+      }
+      if (options.targetedWindow) {
+        const removed = await db.delete(googleHealthSyncCheckpoints).where(and(
+          eq(googleHealthSyncCheckpoints.firebaseUid, uid),
+          eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
+          eq(googleHealthSyncCheckpoints.leaseOwner, leaseOwner),
+          eq(googleHealthSyncCheckpoints.scanId, checkpoint.scanId!)
+        )).returning();
+        if (removed.length !== 1) throw new Error("sync_lease_lost");
+      } else {
       const completed = await db.update(googleHealthSyncCheckpoints).set({
         highWatermarkAt: checkpoint.windowEndAt, scanId: null,
         windowStartAt: null, windowEndAt: null, pageToken: null,
@@ -160,18 +178,18 @@ export async function syncGoogleHealthDataType(
         lastErrorCode: null, updatedAt: now,
       }).where(and(
         eq(googleHealthSyncCheckpoints.firebaseUid, uid),
-        eq(googleHealthSyncCheckpoints.dataType, dataType),
+        eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
         eq(googleHealthSyncCheckpoints.leaseOwner, leaseOwner),
         eq(googleHealthSyncCheckpoints.scanId, checkpoint.scanId!)
       )).returning();
       if (completed.length === 0) throw new Error("sync_lease_lost");
-      await clearGoogleScanMembership(env.DB, uid, dataType, checkpoint.scanId!);
+      }
       await db.update(googleHealthConnections).set({ lastSyncAt: now, updatedAt: now })
         .where(and(eq(googleHealthConnections.firebaseUid, uid), eq(googleHealthConnections.status, "connected")));
       return { dataType, status: "completed", pages, accepted, duplicates, deleted, quarantined };
     }
 
-    await releaseLease(env.DB, uid, dataType, leaseOwner, now);
+    await releaseLease(env.DB, uid, checkpointDataType, leaseOwner, now);
     return { dataType, status: "partial", pages, accepted, duplicates, deleted, quarantined };
   } catch (error) {
     const failure = classifyFailure(error);
@@ -186,7 +204,7 @@ export async function syncGoogleHealthDataType(
       lastErrorCode: failure.code, updatedAt: now,
     }).where(and(
       eq(googleHealthSyncCheckpoints.firebaseUid, uid),
-      eq(googleHealthSyncCheckpoints.dataType, dataType),
+      eq(googleHealthSyncCheckpoints.dataType, checkpointDataType),
       eq(googleHealthSyncCheckpoints.leaseOwner, leaseOwner)
     ));
     return {
@@ -196,18 +214,30 @@ export async function syncGoogleHealthDataType(
   }
 }
 
-function sleepSessionIsInPhysicalWindow(raw: unknown, startAt: number, endAt: number): boolean {
-  if (!raw || typeof raw !== "object") throw new GoogleHealthMappingError("invalid_sleep");
-  const sleep = (raw as { sleep?: unknown }).sleep;
-  if (!sleep || typeof sleep !== "object") throw new GoogleHealthMappingError("invalid_sleep");
-  const interval = (sleep as { interval?: unknown }).interval;
-  if (!interval || typeof interval !== "object") throw new GoogleHealthMappingError("invalid_sleep");
+async function checkpointFenceExists(database: D1Database, uid: string, checkpointDataType: string,
+  scanId: string, leaseOwner: string): Promise<boolean> {
+  const row = await database.prepare(`SELECT 1 AS ok FROM google_health_sync_checkpoints
+    WHERE firebase_uid=? AND data_type=? AND scan_id=? AND lease_owner=? LIMIT 1`)
+    .bind(uid, checkpointDataType, scanId, leaseOwner).first<{ ok: number }>();
+  return row?.ok === 1;
+}
+
+function isSessionDataType(dataType: GoogleHealthSyncDataType): dataType is "sleep" | "exercise" {
+  return dataType === "sleep" || dataType === "exercise";
+}
+
+function sessionIsInPhysicalWindow(dataType: "sleep" | "exercise", raw: unknown, startAt: number, endAt: number): boolean {
+  if (!raw || typeof raw !== "object") throw new GoogleHealthMappingError(`invalid_${dataType}`);
+  const session = (raw as Record<string, unknown>)[dataType];
+  if (!session || typeof session !== "object") throw new GoogleHealthMappingError(`invalid_${dataType}`);
+  const interval = (session as { interval?: unknown }).interval;
+  if (!interval || typeof interval !== "object") throw new GoogleHealthMappingError(`invalid_${dataType}`);
   const end = Date.parse(String((interval as { endTime?: unknown }).endTime ?? ""));
-  if (!Number.isFinite(end)) throw new GoogleHealthMappingError("invalid_sleep_interval");
+  if (!Number.isFinite(end)) throw new GoogleHealthMappingError(`invalid_${dataType}_interval`);
   return end >= startAt && end < endAt;
 }
 
-async function releaseLease(database: D1Database, uid: string, dataType: GoogleHealthSyncDataType, owner: string, now: number) {
+async function releaseLease(database: D1Database, uid: string, dataType: string, owner: string, now: number) {
   await drizzle(database).update(googleHealthSyncCheckpoints).set({
     status: "idle", leaseOwner: null, leaseExpiresAt: null, nextPollAt: now + 1, updatedAt: now,
   }).where(and(
@@ -241,6 +271,7 @@ export async function runGoogleHealthSyncSweep(
 ): Promise<GoogleHealthSyncResult[]> {
   const now = options.now ?? Date.now();
   const maxJobs = Math.min(Math.max(options.maxJobs ?? 16, 1), 32);
+  const officialPlaceholders = GOOGLE_HEALTH_SYNC_DATA_TYPES.map(() => "?").join(",");
   const unseeded = await env.DB.prepare(`
     SELECT connection.firebase_uid AS firebaseUid
     FROM google_health_connections AS connection
@@ -248,10 +279,11 @@ export async function runGoogleHealthSyncSweep(
       AND (
         SELECT COUNT(*) FROM google_health_sync_checkpoints AS checkpoint
         WHERE checkpoint.firebase_uid = connection.firebase_uid
+          AND checkpoint.data_type IN (${officialPlaceholders})
       ) < ?
     ORDER BY connection.updated_at ASC, connection.firebase_uid ASC
     LIMIT 50
-  `).bind(GOOGLE_HEALTH_SYNC_DATA_TYPES.length).all<{ firebaseUid: string }>();
+  `).bind(...GOOGLE_HEALTH_SYNC_DATA_TYPES, GOOGLE_HEALTH_SYNC_DATA_TYPES.length).all<{ firebaseUid: string }>();
   for (const row of unseeded.results) await ensureGoogleHealthSyncCheckpoints(env.DB, row.firebaseUid, now);
 
   const due = await env.DB.prepare(`
@@ -260,6 +292,7 @@ export async function runGoogleHealthSyncSweep(
     JOIN google_health_connections AS connection
       ON connection.firebase_uid = checkpoint.firebase_uid
     WHERE connection.status = 'connected'
+      AND checkpoint.data_type IN (${officialPlaceholders})
       AND checkpoint.status IN ('idle', 'retry_wait', 'running')
       AND (checkpoint.lease_expires_at IS NULL OR checkpoint.lease_expires_at <= ?)
       AND (checkpoint.next_attempt_at IS NULL OR checkpoint.next_attempt_at <= ?)
@@ -271,7 +304,7 @@ export async function runGoogleHealthSyncSweep(
       checkpoint.firebase_uid ASC,
       checkpoint.data_type ASC
     LIMIT ?
-  `).bind(now, now, now, maxJobs).all<{ firebaseUid: string; dataType: GoogleHealthSyncDataType }>();
+  `).bind(...GOOGLE_HEALTH_SYNC_DATA_TYPES, now, now, now, maxJobs).all<{ firebaseUid: string; dataType: GoogleHealthSyncDataType }>();
   const results: GoogleHealthSyncResult[] = [];
   for (const job of due.results) {
     if (!GOOGLE_HEALTH_SYNC_DATA_TYPES.includes(job.dataType)) continue;

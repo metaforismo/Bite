@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const HEALTH_METRICS = [
   "steps", "active_energy", "active_minutes", "sedentary_minutes",
+  "active_zone_minutes", "time_in_heart_rate_zone", "activity_level_duration", "distance", "altitude_gain", "swim_strokes",
   "heart_rate", "resting_heart_rate", "hrv_sdnn", "hrv_rmssd",
   "respiratory_rate", "spo2", "skin_temperature_delta", "vo2_max",
   "sleep_core", "sleep_deep", "sleep_rem", "sleep_awake",
@@ -20,6 +21,8 @@ const unitsByMetric: Record<(typeof HEALTH_METRICS)[number], string[]> = {
   active_energy: ["kcal"],
   active_minutes: ["min"],
   sedentary_minutes: ["min"],
+  active_zone_minutes: ["min"], time_in_heart_rate_zone: ["min"], activity_level_duration: ["min"],
+  distance: ["m"], altitude_gain: ["m"], swim_strokes: ["count"],
   heart_rate: ["bpm"],
   resting_heart_rate: ["bpm"],
   hrv_sdnn: ["ms"],
@@ -42,6 +45,8 @@ const unitsByMetric: Record<(typeof HEALTH_METRICS)[number], string[]> = {
 const plausibleBounds: Partial<Record<(typeof HEALTH_METRICS)[number], [number, number]>> = {
   steps: [0, 200_000], active_energy: [0, 20_000], active_minutes: [0, 1_500],
   sedentary_minutes: [0, 1_500], heart_rate: [20, 260], resting_heart_rate: [20, 220],
+  active_zone_minutes: [0, 3_000], time_in_heart_rate_zone: [0, 1_500], activity_level_duration: [0, 1_500],
+  distance: [0, 1_000_000], altitude_gain: [0, 100_000], swim_strokes: [0, 1_000_000],
   hrv_sdnn: [0, 1_000], hrv_rmssd: [0, 1_000], respiratory_rate: [2, 80],
   spo2: [0, 100], skin_temperature_delta: [-15, 15], vo2_max: [1, 100],
   sleep_core: [0, 1_500], sleep_deep: [0, 1_500], sleep_rem: [0, 1_500],

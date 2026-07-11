@@ -179,6 +179,7 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
   await db.delete(googleHealthSyncSeen).where(eq(googleHealthSyncSeen.firebaseUid, uid));
   await db.delete(googleHealthSyncCheckpoints).where(eq(googleHealthSyncCheckpoints.firebaseUid, uid));
   await db.delete(googleHealthDeviceCaches).where(eq(googleHealthDeviceCaches.firebaseUid, uid));
+  await deleteGoogleHealthWebhookInbox(c.env.DB, uid);
 
   if (!row) return c.json({
     status: "disconnected", deletedImportedData: deleteImportedData, googleRevocationConfirmed: true,
@@ -457,6 +458,16 @@ function disconnectedStatus() {
     reauthorizationRequired: false,
     errorCode: null,
   };
+}
+
+async function deleteGoogleHealthWebhookInbox(database: D1Database, uid: string): Promise<void> {
+  try {
+    await database.prepare("DELETE FROM google_health_webhook_inbox WHERE firebase_uid = ?1").bind(uid).run();
+  } catch (error) {
+    // Allows the documented migration-before-code rolling deployment and
+    // legacy isolated route tests; all other persistence failures fail closed.
+    if (!String(error).includes("no such table: google_health_webhook_inbox")) throw error;
+  }
 }
 
 export async function cleanupExpiredGoogleHealthOauthAttempts(env: Env, now = Date.now()): Promise<void> {

@@ -22,6 +22,7 @@ export const PRIVACY_TABLE_REGISTRY = define([
   { table: "privacy_archive_entries", exportPolicy: "exclude_operational", redactColumns: ["r2_key"], secretColumns: [], deletionOrder: 10 },
   { table: "vector_index_records", exportPolicy: "exclude_operational", redactColumns: [], secretColumns: [], deletionOrder: 20 },
   { table: "google_health_sync_seen", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 30 },
+  { table: "google_health_webhook_inbox", exportPolicy: "exclude_operational", redactColumns: ["subscription_name_digest", "delivery_digest", "lease_owner"], secretColumns: ["subscription_name_digest", "delivery_digest", "lease_owner"], deletionOrder: 31 },
   { table: "google_health_device_caches", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 32 },
   { table: "google_health_sync_quarantine", exportPolicy: "exclude_operational", redactColumns: [], secretColumns: [], deletionOrder: 35 },
   { table: "google_health_sync_checkpoints", exportPolicy: "include", redactColumns: ["page_token", "lease_owner"], secretColumns: ["page_token", "lease_owner"], deletionOrder: 40 },
@@ -60,4 +61,4 @@ export type PrivacyTableName = (typeof PRIVACY_TABLE_REGISTRY)[number]["table"];
 export const PRIVACY_TABLE_BY_NAME: ReadonlyMap<PrivacyTableName, PrivacyTableDefinition> =
   new Map(PRIVACY_TABLE_REGISTRY.map((entry) => [entry.table, entry]));
 
-export const LEGACY_USER_SCOPED_TABLE_COUNT = 30;
+export const LEGACY_USER_SCOPED_TABLE_COUNT = 31;

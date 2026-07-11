@@ -35,6 +35,10 @@ export interface Env {
   PRIVACY_SUBJECT_HMAC_KEY: string;
   /** Independent HMAC key for pseudonymous abuse-control subjects. */
   ABUSE_HMAC_KEY: string;
+  /** Exact Authorization header configured on the Google Health subscriber. */
+  GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION: string;
+  /** Previous exact header value accepted only during documented subscriber rotation. */
+  GOOGLE_HEALTH_WEBHOOK_PREVIOUS_AUTHORIZATION?: string;
   /** Non-secret label stored with each ciphertext to support controlled rotation. */
   FILE_ENCRYPTION_KEY_ID?: string;
   /** Optional one-generation fallback used only while re-encrypting old objects. */

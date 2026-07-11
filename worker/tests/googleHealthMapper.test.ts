@@ -21,12 +21,18 @@ describe("Google Health v4 raw mapping", () => {
       "daily-respiratory-rate": "dailyRespiratoryRate.date", "daily-sleep-temperature-derivations": "dailySleepTemperatureDerivations.date",
       "run-vo2-max": "runVo2Max.sampleTime.physicalTime", "vo2-max": "vo2Max.sampleTime.physicalTime",
       "daily-vo2-max": "dailyVo2Max.date", "core-body-temperature": "coreBodyTemperature.sampleTime.physicalTime",
+      "active-energy-burned": "activeEnergyBurned.interval.startTime", "active-minutes": "activeMinutes.interval.startTime",
+      "sedentary-period": "sedentaryPeriod.interval.startTime", exercise: "exercise.interval.civilStartTime",
+      distance: "distance.interval.startTime", altitude: "altitude.interval.startTime",
+      "active-zone-minutes": "activeZoneMinutes.interval.startTime", "time-in-heart-rate-zone": "timeInHeartRateZone.interval.startTime",
+      "activity-level": "activityLevel.interval.startTime", "swim-lengths-data": "swimLengthsData.interval.startTime",
     };
     const start = Date.parse("2026-07-01T00:00:00Z"), end = Date.parse("2026-07-02T00:00:00Z");
     for (const dataType of GOOGLE_HEALTH_SYNC_DATA_TYPES) {
       const filter = new URL(buildGoogleHealthListUrl({ dataType, windowStartAt: start, windowEndAt: end, pageToken: null })).searchParams.get("filter");
-      const expectedStart = dataType === "sleep" ? "2026-06-30T12:00:00" : dataType.startsWith("daily-") ? "2026-07-01" : "2026-07-01T00:00:00.000Z";
-      const expectedEnd = dataType === "sleep" ? "2026-07-02T14:00:00" : dataType.startsWith("daily-") ? "2026-07-02" : "2026-07-02T00:00:00.000Z";
+      const session = dataType === "sleep" || dataType === "exercise";
+      const expectedStart = session ? "2026-06-30T12:00:00" : dataType.startsWith("daily-") ? "2026-07-01" : "2026-07-01T00:00:00.000Z";
+      const expectedEnd = session ? "2026-07-02T14:00:00" : dataType.startsWith("daily-") ? "2026-07-02" : "2026-07-02T00:00:00.000Z";
       expect(filter, dataType).toBe(`${fields[dataType]} >= "${expectedStart}" AND ${fields[dataType]} < "${expectedEnd}"`);
     }
   });
@@ -48,6 +54,13 @@ describe("Google Health v4 raw mapping", () => {
     expect(url.searchParams.get("filter")).toBe(
       'sleep.interval.civilEndTime >= "2026-03-28T12:30:00" AND sleep.interval.civilEndTime < "2026-03-30T14:30:00"'
     );
+  });
+  it("clamps exercise and sleep pages to the official session maximum of 25", () => {
+    for (const dataType of ["exercise", "sleep"] as const) {
+      const url = new URL(buildGoogleHealthListUrl({ dataType, windowStartAt: Date.parse("2026-07-01T00:00:00Z"),
+        windowEndAt: Date.parse("2026-07-02T00:00:00Z"), pageToken: null, pageSize: 10_000 }));
+      expect(url.searchParams.get("pageSize")).toBe("25");
+    }
   });
   it("preserves Fitbit provenance and accepts an explicit true-zero step interval", async () => {
     const [observation] = await mapGoogleHealthDataPoint("steps", {
@@ -278,5 +291,58 @@ describe("Google Health v4 raw mapping", () => {
     } }, Date.parse("2026-07-10T00:00:00Z"));
     expect(fact).toMatchObject({ metric: "core_body_temperature", unit: "celsius", value: 37.1,
       measurementProtocol: "google_core_body_temperature_mouth", providerMetadata: { measurementLocation: "MOUTH" } });
+  });
+
+  it("maps canonical activity intervals and retains level provenance", async () => {
+    const interval = { startTime: "2026-07-10T08:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T09:00:00Z", endUtcOffset: "7200s" };
+    const [energy] = await mapGoogleHealthDataPoint("active-energy-burned", { dataSource: source, activeEnergyBurned: { interval, kcal: 123.5 } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(energy).toMatchObject({ metric: "active_energy", value: 123.5, measurementProtocol: "google_raw_active_energy_interval" });
+    const minutes = await mapGoogleHealthDataPoint("active-minutes", { dataSource: source, activeMinutes: { interval, activeMinutesByActivityLevel: [
+      { activityLevel: "LIGHT", activeMinutes: "20" }, { activityLevel: "VIGOROUS", activeMinutes: "7" },
+    ] } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(minutes.map((item) => [item.providerMetadata.activityLevel, item.value])).toEqual([["LIGHT", 20], ["VIGOROUS", 7]]);
+    const [sedentary] = await mapGoogleHealthDataPoint("sedentary-period", { dataSource: source, sedentaryPeriod: { interval } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(sedentary).toMatchObject({ metric: "sedentary_minutes", value: 60, statistic: "duration" });
+  });
+
+  it("preserves future exercise types and separates active from elapsed time", async () => {
+    const interval = { startTime: "2026-07-10T08:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T09:00:00Z", endUtcOffset: "7200s" };
+    const [exercise] = await mapGoogleHealthDataPoint("exercise", { name: "users/u/dataTypes/exercise/dataPoints/session-1", dataSource: source, exercise: {
+      interval, exerciseType: "FUTURE_RACKET_SPORT", displayName: "New sport", activeDuration: "2700s",
+      metricsSummary: { caloriesKcal: 420, steps: "3000", distanceMillimeters: 5100000 }, exerciseMetadata: { hasGps: true },
+    } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(exercise).toMatchObject({ metric: "workout_duration", value: 60, providerMetadata: {
+      exerciseType: "FUTURE_RACKET_SPORT", activeDurationSeconds: 2700, elapsedDurationSeconds: 3600,
+      summaryCaloriesKcal: 420, summarySteps: 3000, summaryDistanceMillimeters: 5100000,
+    } });
+  });
+
+  it("rejects duplicate activity levels and impossible exercise active time", async () => {
+    const interval = { startTime: "2026-07-10T08:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T09:00:00Z", endUtcOffset: "7200s" };
+    await expect(mapGoogleHealthDataPoint("active-minutes", { activeMinutes: { interval, activeMinutesByActivityLevel: [
+      { activityLevel: "LIGHT", activeMinutes: "2" }, { activityLevel: "LIGHT", activeMinutes: "3" },
+    ] } }, Date.parse("2026-07-10T10:00:00Z"))).rejects.toMatchObject({ code: "duplicate_active_minutes_activity_level" });
+    await expect(mapGoogleHealthDataPoint("exercise", { exercise: { interval, exerciseType: "RUNNING", displayName: "Run", activeDuration: "4000s", metricsSummary: {} } }, Date.parse("2026-07-10T10:00:00Z"))).rejects.toMatchObject({ code: "exercise_active_duration_exceeds_elapsed" });
+  });
+
+  it("maps Fitbit distance and zone minutes without using exercise summaries", async () => {
+    const interval = { startTime: "2026-07-10T08:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T08:10:00Z", endUtcOffset: "7200s" };
+    const [distance] = await mapGoogleHealthDataPoint("distance", { dataSource: source, distance: { interval, millimeters: "1250" } }, Date.parse("2026-07-10T10:00:00Z"));
+    const [zone] = await mapGoogleHealthDataPoint("active-zone-minutes", { dataSource: source, activeZoneMinutes: { interval, heartRateZone: "CARDIO", activeZoneMinutes: "2" } }, Date.parse("2026-07-10T10:00:00Z"));
+    const [time] = await mapGoogleHealthDataPoint("time-in-heart-rate-zone", { dataSource: source, timeInHeartRateZone: { interval, heartRateZoneType: "MODERATE" } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(distance).toMatchObject({ metric: "distance", value: 1.25, unit: "m" });
+    expect(zone).toMatchObject({ metric: "active_zone_minutes", value: 2, providerMetadata: { heartRateZone: "CARDIO" } });
+    expect(time).toMatchObject({ metric: "time_in_heart_rate_zone", value: 10, providerMetadata: { heartRateZoneType: "MODERATE" } });
+    const [level] = await mapGoogleHealthDataPoint("activity-level", { dataSource: source, activityLevel: { interval, activityLevelType: "FUTURE_HIGH_INTENSITY" } }, Date.parse("2026-07-10T10:00:00Z"));
+    expect(level).toMatchObject({ metric: "activity_level_duration", value: 10, providerMetadata: { activityLevelType: "FUTURE_HIGH_INTENSITY" } });
+    expect(new Set([zone.metric, time.metric, level.metric]).size).toBe(3);
+  });
+
+  it("rejects unspecified activity classifications rather than assigning semantics", async () => {
+    const interval = { startTime: "2026-07-10T08:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T08:10:00Z", endUtcOffset: "7200s" };
+    await expect(mapGoogleHealthDataPoint("active-zone-minutes", { activeZoneMinutes: { interval, heartRateZone: "HEART_RATE_ZONE_UNSPECIFIED", activeZoneMinutes: "1" } }, 1)).rejects.toMatchObject({ code: "unspecified_active_zone_minutes_zone" });
+    await expect(mapGoogleHealthDataPoint("time-in-heart-rate-zone", { timeInHeartRateZone: { interval, heartRateZoneType: "HEART_RATE_ZONE_UNSPECIFIED" } }, 1)).rejects.toMatchObject({ code: "unspecified_time_in_heart_rate_zone" });
+    await expect(mapGoogleHealthDataPoint("activity-level", { activityLevel: { interval, activityLevelType: "ACTIVITY_LEVEL_TYPE_UNSPECIFIED" } }, 1)).rejects.toMatchObject({ code: "unspecified_activity_level" });
+    await expect(mapGoogleHealthDataPoint("active-minutes", { activeMinutes: { interval, activeMinutesByActivityLevel: [{ activityLevel: "ACTIVITY_LEVEL_UNSPECIFIED", activeMinutes: "1" }] } }, 1)).rejects.toMatchObject({ code: "unspecified_active_minutes_activity_level" });
   });
 });
