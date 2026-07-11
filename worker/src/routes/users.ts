@@ -20,6 +20,7 @@ const router = new Hono<AppBindings>();
 const PatchBody = z
   .object({
     profile: z.record(z.unknown()),
+    civilTimeZoneId: z.string().trim().min(1).max(80).refine(isValidTimeZone, "invalid_time_zone").optional(),
   })
   .strict();
 
@@ -42,10 +43,14 @@ router.patch("/users/me", async (c) => {
       createdAt: now,
       profileJSON,
       profileUpdatedAt: now,
+      civilTimeZoneId: parsed.data.civilTimeZoneId ?? null,
     })
     .onConflictDoUpdate({
       target: users.firebaseUid,
-      set: { profileJSON, profileUpdatedAt: now },
+      set: {
+        profileJSON, profileUpdatedAt: now,
+        ...(parsed.data.civilTimeZoneId === undefined ? {} : { civilTimeZoneId: parsed.data.civilTimeZoneId }),
+      },
     });
 
   return c.json({ ok: true, profileUpdatedAt: now });
@@ -72,7 +77,13 @@ router.get("/users/me", async (c) => {
     exists: profile !== null,
     profile,
     profileUpdatedAt: row.profileUpdatedAt,
+    civilTimeZoneId: row.civilTimeZoneId,
   });
 });
+
+function isValidTimeZone(value: string): boolean {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0); return true; }
+  catch { return false; }
+}
 
 export default router;

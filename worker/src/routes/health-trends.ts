@@ -11,14 +11,35 @@ router.get("/health-trends/eligibility", async (c) => {
   const uid = c.get("uid");
   if (!uid) return c.json({ error: "unauthorized" }, 401);
   const now = Date.now();
-  const windowStart = now - HEALTH_TREND_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
+  const user = await c.env.DB.prepare("SELECT civil_time_zone_id AS civilTimeZoneId FROM users WHERE firebase_uid=?")
+    .bind(uid).first<{ civilTimeZoneId: string | null }>();
+  if (!user?.civilTimeZoneId) return c.json({ error: "civil_time_zone_required" }, 409);
+  const asOfCivilDate = civilDateInTimeZone(now, user.civilTimeZoneId);
+  const windowStartCivilDate = addCivilDays(asOfCivilDate, -HEALTH_TREND_LOOKBACK_DAYS);
+  // Physical bounds are only a query optimization. Civil-date predicates are
+  // authoritative, and the 14-hour envelope covers every valid UTC offset.
+  const windowStart = now - (HEALTH_TREND_LOOKBACK_DAYS + 1) * 24 * 60 * 60 * 1000;
+  const windowEnd = now + 24 * 60 * 60 * 1000;
   const rows = await c.env.DB.prepare(DAILY_FACTS_SQL).bind(
-    uid, windowStart, now, uid,
-    new Date(windowStart).toISOString().slice(0, 10), new Date(now).toISOString().slice(0, 10)
+    uid, windowStart, windowEnd, windowStartCivilDate, asOfCivilDate, uid,
+    windowStartCivilDate, asOfCivilDate
   ).all<DailyHealthFact>();
   c.header("Cache-Control", "private, no-store");
-  return c.json(await buildHealthTrendEligibility(rows.results, now));
+  return c.json(await buildHealthTrendEligibility(rows.results, now, asOfCivilDate));
 });
+
+function civilDateInTimeZone(timestamp: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(timestamp);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
+function addCivilDays(date: string, days: number): string {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
 
 // The database performs revision selection, overlap detection, source-lineage
 // conflict detection and daily aggregation. High-frequency raw samples never
@@ -35,14 +56,12 @@ WITH physical_ranked AS (
     ) AS revision_rank
   FROM health_observations AS observation
   WHERE firebase_uid = ? AND physical_start_at >= ? AND physical_start_at < ?
+    AND civil_date >= ? AND civil_date <= ?
 ), civil_ranked AS (
   SELECT firebase_uid, provider, external_id, provider_field, revision, metric,
     measurement_protocol, physiological_context, statistic, unit, civil_date,
     source_origin_id, device_model, provider_algorithm_version, value, deleted,
-    -- Daily records expose no capture instant. This end-of-civil-date value is
-    -- used only for age/freshness ordering; it is never returned as a physical
-    -- measurement timestamp or persisted as one.
-    unixepoch(civil_date || 'T23:59:59Z') * 1000 AS captured_at, missing_reason, quality_flags_json,
+    NULL AS captured_at, missing_reason, quality_flags_json,
     'daily_aggregate' AS granularity,
     NULL AS physical_start_at,
     NULL AS physical_end_at,
@@ -51,7 +70,7 @@ WITH physical_ranked AS (
       ORDER BY revision DESC
     ) AS revision_rank
   FROM health_civil_observations AS observation
-  WHERE firebase_uid = ? AND civil_date >= ? AND civil_date < ?
+  WHERE firebase_uid = ? AND civil_date >= ? AND civil_date <= ?
 ), ranked AS (
   SELECT * FROM physical_ranked
   UNION ALL
@@ -68,7 +87,7 @@ WITH physical_ranked AS (
   FROM ranked
   WHERE revision_rank = 1
 ), lineage AS (
-  SELECT metric, provider_field, measurement_protocol, physiological_context,
+  SELECT metric, measurement_protocol, physiological_context,
     statistic, unit, civil_date, provider, source_origin_id, device_model, provider_algorithm_version,
     CASE
       WHEN statistic IN ('sum', 'duration') THEN SUM(CASE WHEN deleted = 0 THEN value END)
@@ -86,7 +105,7 @@ WITH physical_ranked AS (
       ELSE 0 END) AS has_overlap,
     SUM(CASE WHEN deleted = 0 AND value IS NOT NULL AND granularity = 'daily_aggregate' THEN 1 ELSE 0 END) AS daily_count
   FROM latest
-  GROUP BY metric, provider_field, measurement_protocol, physiological_context,
+  GROUP BY metric, measurement_protocol, physiological_context,
     statistic, unit, civil_date, provider, source_origin_id, device_model, provider_algorithm_version
 ), daily AS (
   SELECT metric, measurement_protocol, physiological_context, statistic, unit, civil_date,

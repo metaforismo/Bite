@@ -22,6 +22,7 @@ export const PRIVACY_TABLE_REGISTRY = define([
   { table: "privacy_archive_entries", exportPolicy: "exclude_operational", redactColumns: ["r2_key"], secretColumns: [], deletionOrder: 10 },
   { table: "vector_index_records", exportPolicy: "exclude_operational", redactColumns: [], secretColumns: [], deletionOrder: 20 },
   { table: "google_health_sync_seen", exportPolicy: "include", redactColumns: [], secretColumns: [], deletionOrder: 30 },
+  { table: "google_health_sync_quarantine", exportPolicy: "exclude_operational", redactColumns: [], secretColumns: [], deletionOrder: 35 },
   { table: "google_health_sync_checkpoints", exportPolicy: "include", redactColumns: ["page_token", "lease_owner"], secretColumns: ["page_token", "lease_owner"], deletionOrder: 40 },
   { table: "google_health_oauth_attempts", exportPolicy: "include", redactColumns: ["state_hash", "encrypted_code_verifier"], secretColumns: ["state_hash", "encrypted_code_verifier"], deletionOrder: 50 },
   { table: "google_health_connections", exportPolicy: "include", redactColumns: ["encrypted_access_token", "encrypted_refresh_token"], secretColumns: ["encrypted_access_token", "encrypted_refresh_token"], deletionOrder: 60 },

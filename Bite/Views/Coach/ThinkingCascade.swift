@@ -25,6 +25,7 @@ struct ThinkingCascade: View {
 struct ThinkingRow: View {
     let label: String
     let done: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isAnimating = false
 
     var body: some View {
@@ -45,6 +46,7 @@ struct ThinkingRow: View {
                     .frame(width: 14, height: 14)
                     .rotationEffect(.degrees(isAnimating ? 360 : 0))
                     .onAppear {
+                        guard !reduceMotion else { return }
                         withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
                             isAnimating = true
                         }
@@ -55,5 +57,7 @@ struct ThinkingRow: View {
                 .foregroundStyle(.biteInkMuted)
         }
         .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(done ? "\(label), complete" : "\(label), in progress")
     }
 }

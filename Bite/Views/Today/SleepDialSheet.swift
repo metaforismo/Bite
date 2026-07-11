@@ -1,256 +1,142 @@
 import SwiftUI
 
-/// Sleep marquee — the dial-driven hero modal. Shows wind-down,
-/// optimal bedtime, and wake time on a 24h dial with moon/alarm/sun
-/// indicators, oversized white time digits on a deep-navy background.
+/// A measured sleep summary. This view deliberately avoids presenting a
+/// generated bedtime, wake time, or sleep need as if it came from a sensor.
 struct SleepDialSheet: View {
     @Bindable var router: BiteRouter
 
-    @State private var lastNightHours: Double? = nil
-    @State private var bedtime: Date = Self.defaultBedtime()
-    @State private var wakeTime: Date = Self.defaultWakeTime()
+    @State private var lastNightHours: Double?
+    @State private var isLoading = true
 
     private let healthKit = HealthKitService.shared
-
-    private static func defaultBedtime() -> Date {
-        Calendar.current.date(bySettingHour: 23, minute: 20, second: 0, of: Date()) ?? Date()
-    }
-    private static func defaultWakeTime() -> Date {
-        Calendar.current.date(bySettingHour: 7, minute: 0, second: 0, of: Date()) ?? Date()
-    }
-
-    private var windDown: Date {
-        Calendar.current.date(byAdding: .minute, value: -30, to: bedtime) ?? bedtime
-    }
-
-    private var sleepNeeded: TimeInterval {
-        let raw = wakeTime.timeIntervalSince(bedtime)
-        // bedtime crosses midnight: add a day
-        let positive = raw < 0 ? raw + 24 * 60 * 60 : raw
-        return positive.truncatingRemainder(dividingBy: 24 * 60 * 60)
-    }
-
-    private var sleepNeededLabel: String {
-        let totalMin = Int(sleepNeeded / 60)
-        let h = totalMin / 60
-        let m = totalMin % 60
-        return "\(h)h \(m)m"
-    }
 
     var body: some View {
         ZStack {
             LinearGradient(
                 colors: [Color(hex: 0x10172E), Color(hex: 0x070B1A)],
-                startPoint: .top, endPoint: .bottom
+                startPoint: .top,
+                endPoint: .bottom
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 0) {
+            VStack(spacing: 24) {
                 handle
                 header
-                statBar
-                dial
-                wakeRow
-                sleepNeededRow
+                Spacer(minLength: 8)
+                summary
+                explanation
                 Spacer()
-                timeline
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
+        .task { await loadMeasuredSleep() }
     }
-
-    // MARK: - Header chrome
 
     private var handle: some View {
         Capsule()
             .fill(Color.white.opacity(0.18))
             .frame(width: 36, height: 4)
             .padding(.top, 8)
-            .padding(.bottom, 6)
     }
 
     private var header: some View {
         HStack {
-            Button(action: { router.closeModal() }) {
+            Button { router.closeModal() } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(Color.white.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close")
+            .accessibilityLabel("Close sleep summary")
 
             Spacer()
-
             Text("Sleep")
                 .font(.system(size: 17, weight: .heavy))
                 .foregroundStyle(.white)
-
             Spacer()
 
-            HStack(spacing: 8) {
-                Button(action: { router.openModal(.smartAlarm) }) {
-                    Image(systemName: "alarm.fill")
-                        .font(.system(size: 14, weight: .bold))
+            Button { router.openModal(.smartAlarm) } label: {
+                Image(systemName: "alarm.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open wake alarm")
+        }
+        .padding(.horizontal, 18)
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if isLoading {
+            ProgressView("Reading sleep data")
+                .tint(.white)
+                .foregroundStyle(.white.opacity(0.72))
+                .frame(maxWidth: .infinity, minHeight: 280)
+        } else {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.10), lineWidth: 14)
+                Circle()
+                    .fill(Color(hex: 0x6B8FE5).opacity(0.14))
+                    .padding(24)
+                VStack(spacing: 8) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 27, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x9DB1FF))
+                        .accessibilityHidden(true)
+                    Text(durationText)
+                        .font(.system(size: 42, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.10), in: Circle())
+                    Text(lastNightHours == nil ? "No measured sleep" : "Measured last night")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.58))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Wake alarm")
             }
+            .frame(width: 280, height: 280)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilitySummary)
         }
-        .padding(.horizontal, 18)
     }
 
-    private var statBar: some View {
-        HStack(alignment: .top, spacing: 0) {
-            statCell(label: "Wind down", value: timeString(windDown))
-            Divider()
-                .frame(width: 1, height: 36)
-                .overlay(Color.white.opacity(0.12))
-            statCell(label: "Best bedtime", value: timeString(bedtime))
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 18)
-    }
-
-    private func statCell(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
+    private var explanation: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(lastNightHours == nil ? "Sleep data unavailable" : "Duration, not recovery")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+            Text(lastNightHours == nil
+                 ? "Connect Apple Health and allow sleep access to show measured sleep here."
+                 : "This duration comes from Apple Health. Duration alone does not measure sleep quality, physiological recovery, or readiness.")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.55))
-            Text(value)
-                .font(.system(size: 30, weight: .heavy))
-                .tracking(-1)
-                .foregroundStyle(.white)
-                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.58))
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-    }
-
-    // MARK: - Dial
-
-    private var dial: some View {
-        let arcs: [DialArc] = [
-            DialArc(
-                startAngle: DialClock.angle(forHour: hour(of: bedtime)),
-                endAngle: DialClock.angle(forHour: hour(of: wakeTime) + (hour(of: wakeTime) < hour(of: bedtime) ? 24 : 0)),
-                color: Color(hex: 0x6B8FE5),
-                width: 14,
-                inset: 14
-            )
-        ]
-        let indicators: [DialIndicator] = [
-            DialIndicator(angle: DialClock.angle(forHour: hour(of: bedtime)), color: Color(hex: 0x6B8FE5), size: 28, inset: 14, systemImage: "bed.double.fill", glow: true),
-            DialIndicator(angle: DialClock.angle(forHour: hour(of: wakeTime)), color: Color(hex: 0xFFC85A), size: 28, inset: 14, systemImage: "alarm.fill", glow: true),
-            DialIndicator(angle: DialClock.angle(forHour: 0), color: Color(hex: 0x9DB1FF).opacity(0.7), size: 16, inset: 14, systemImage: "moon.stars.fill", glow: false),
-            DialIndicator(angle: DialClock.angle(forHour: 12), color: Color(hex: 0xFFD66B).opacity(0.7), size: 16, inset: 14, systemImage: "sun.max.fill", glow: false),
-        ]
-        return OrbitDial(theme: .sleep, arcs: arcs, indicators: indicators) {
-            Image(systemName: "moon.fill")
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Color(hex: 0x9DB1FF))
-        }
-        .frame(maxWidth: 320, maxHeight: 320)
-        .padding(.horizontal, 24)
-    }
-
-    // MARK: - Rows
-
-    private var wakeRow: some View {
-        Button(action: {}) {
-            HStack(spacing: 6) {
-                Text("Wake up at")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
-                Text(timeString(wakeTime))
-                    .font(.system(size: 15, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 18)
-    }
-
-    private var sleepNeededRow: some View {
-        HStack {
-            Text("Sleep needed tonight")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-            Spacer()
-            HStack(spacing: 4) {
-                Text(sleepNeededLabel)
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-        }
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
     }
 
-    // MARK: - Timeline
-
-    private var timeline: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Timeline")
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(.white)
-                Spacer()
-                Button(action: {}) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            VStack(spacing: 4) {
-                Text("No activity yet")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
-                Text("Once added, an activity will appear here.")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 18)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 24)
+    private var durationText: String {
+        guard let lastNightHours else { return "—" }
+        let minutes = max(0, Int((lastNightHours * 60).rounded()))
+        return "\(minutes / 60)h \(minutes % 60)m"
     }
 
-    // MARK: - Helpers
-
-    private func hour(of date: Date) -> Double {
-        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return Double(comps.hour ?? 0) + Double(comps.minute ?? 0) / 60
+    private var accessibilitySummary: String {
+        guard lastNightHours != nil else { return "No measured sleep available" }
+        return "Measured sleep last night, \(durationText)"
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    private func timeString(_ date: Date) -> String {
-        Self.timeFormatter.string(from: date)
+    private func loadMeasuredSleep() async {
+        let snapshot = await healthKit.snapshot()
+        guard !Task.isCancelled else { return }
+        lastNightHours = snapshot.sleepHours
+        isLoading = false
     }
 }

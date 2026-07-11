@@ -34,8 +34,8 @@ const domainMetrics: Record<HealthDomain, HealthObservationInput["metric"][]> = 
   body: ["weight", "body_fat"],
 };
 
-export async function buildHealthTrendEligibility(facts: DailyHealthFact[], now: number) {
-  const asOfDate = new Date(now).toISOString().slice(0, 10);
+export async function buildHealthTrendEligibility(facts: DailyHealthFact[], now: number, explicitAsOfCivilDate?: string) {
+  const asOfDate = explicitAsOfCivilDate ?? new Date(now).toISOString().slice(0, 10);
   const series = await buildSeries(facts, now, asOfDate);
   const domains = (Object.keys(domainMetrics) as HealthDomain[]).map((domain) => {
     const candidates = series.filter((item) => domainMetrics[domain].includes(item.metric));
@@ -139,7 +139,13 @@ async function buildSeries(facts: DailyHealthFact[], now: number, asOfDate: stri
       ? null
       : robustDispersion(comparisonBaselineValues, comparisonBaselineMedian);
     const latestCapturedAt = maximum(valid.map((item) => item.latestCapturedAt));
-    const freshnessHours = latestCapturedAt === null ? null : Math.max(0, (now - latestCapturedAt) / 3_600_000);
+    const latestCivilDate = valid.map((item) => item.civilDate).sort().at(-1) ?? null;
+    // Civil-only provider facts have no physical instant. Their freshness is a
+    // calendar-day age in the user's explicit timezone, never a fabricated UTC
+    // midnight. Physical facts retain hour-level freshness.
+    const freshnessHours = latestCapturedAt !== null
+      ? Math.max(0, (now - latestCapturedAt) / 3_600_000)
+      : latestCivilDate === null ? null : civilDayDifference(latestCivilDate, asOfDate) * 24;
     const staleWarning = freshnessHours === null || freshnessHours > 36;
     const staleSuppressed = freshnessHours === null || freshnessHours > 72;
     const unresolvedDays = items.filter((item) => item.unresolved).map((item) => item.civilDate);
@@ -205,6 +211,12 @@ async function buildSeries(facts: DailyHealthFact[], now: number, asOfDate: stri
       trend: staleSuppressed ? null : trend,
     };
   }));
+}
+
+function civilDayDifference(earlier: string, later: string): number {
+  const [ey, em, ed] = earlier.split("-").map(Number);
+  const [ly, lm, ld] = later.split("-").map(Number);
+  return Math.max(0, Math.round((Date.UTC(ly, lm - 1, ld) - Date.UTC(ey, em - 1, ed)) / 86_400_000));
 }
 
 function compareSeries(a: Awaited<ReturnType<typeof buildSeries>>[number], b: Awaited<ReturnType<typeof buildSeries>>[number]): number {

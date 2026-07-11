@@ -283,25 +283,7 @@ struct SettingsView: View {
                 Text("Device")
             }
 
-            // 9. Subscription
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Trial")
-                            .font(.headline)
-                        Text("Trial version active")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                }
-            } header: {
-                Text("Subscription")
-            }
-
-            // 10. System Actions
+            // 9. System Actions
             Section {
                 NavigationLink {
                     AboutView()

@@ -31,6 +31,7 @@ export interface GoogleHealthSyncResult {
   accepted: number;
   duplicates: number;
   deleted: number;
+  quarantined: number;
   errorCode?: string;
 }
 
@@ -43,7 +44,7 @@ export async function syncGoogleHealthDataType(
   if (await hasActiveDeletion(env, uid)) {
     return {
       dataType, status: "blocked", pages: 0, accepted: 0,
-      duplicates: 0, deleted: 0, errorCode: "account_deletion_in_progress",
+      duplicates: 0, deleted: 0, quarantined: 0, errorCode: "account_deletion_in_progress",
     };
   }
   const now = options.now ?? Date.now();
@@ -67,7 +68,7 @@ export async function syncGoogleHealthDataType(
     return {
       dataType,
       status: current?.nextAttemptAt && current.nextAttemptAt > now ? "retry_wait" : "busy",
-      pages: 0, accepted: 0, duplicates: 0, deleted: 0,
+      pages: 0, accepted: 0, duplicates: 0, deleted: 0, quarantined: 0,
       errorCode: current?.lastErrorCode ?? undefined,
     };
   }
@@ -84,7 +85,7 @@ export async function syncGoogleHealthDataType(
       : Math.max(checkpoint.highWatermarkAt - OVERLAP_MS, windowEndAt - 90 * DAY_MS));
     const scanId = crypto.randomUUID();
     const initialized = await db.update(googleHealthSyncCheckpoints).set({
-      scanId, windowStartAt, windowEndAt, pageToken: null,
+      scanId, windowStartAt, windowEndAt, pageToken: null, quarantinedCount: 0,
       leaseExpiresAt: now + LEASE_MS, updatedAt: now,
     }).where(and(
       eq(googleHealthSyncCheckpoints.firebaseUid, uid),
@@ -99,6 +100,7 @@ export async function syncGoogleHealthDataType(
   let accepted = 0;
   let duplicates = 0;
   let deleted = 0;
+  let quarantined = checkpoint.quarantinedCount;
   try {
     while (pages < Math.min(Math.max(options.maxPages, 1), 10)) {
       const page = await fetchGoogleHealthPage(env, uid, {
@@ -111,9 +113,15 @@ export async function syncGoogleHealthDataType(
       const observations = [];
       const civilObservations = [];
       for (const raw of page.dataPoints) {
-        if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType, raw, now));
-        else if (dataType !== "sleep" || sleepSessionIsInPhysicalWindow(raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
-          observations.push(...await mapGoogleHealthDataPoint(dataType, raw, now));
+        try {
+          if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType, raw, now));
+          else if (dataType !== "sleep" || sleepSessionIsInPhysicalWindow(raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
+            observations.push(...await mapGoogleHealthDataPoint(dataType, raw, now));
+          }
+        } catch (error) {
+          if (!(error instanceof GoogleHealthMappingError)) throw error;
+          await quarantineGooglePoint(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.pageToken, raw, error.code, now);
+          quarantined += 1;
         }
       }
       const fence = { dataType, scanId: checkpoint.scanId!, leaseOwner };
@@ -126,7 +134,7 @@ export async function syncGoogleHealthDataType(
 
       if (page.nextPageToken) {
         const advanced = await db.update(googleHealthSyncCheckpoints).set({
-          pageToken: page.nextPageToken, leaseExpiresAt: now + LEASE_MS, updatedAt: now,
+          pageToken: page.nextPageToken, quarantinedCount: quarantined, leaseExpiresAt: now + LEASE_MS, updatedAt: now,
         }).where(and(
           eq(googleHealthSyncCheckpoints.firebaseUid, uid),
           eq(googleHealthSyncCheckpoints.dataType, dataType),
@@ -138,7 +146,10 @@ export async function syncGoogleHealthDataType(
         continue;
       }
 
-      deleted = civilType
+      // A quarantined point may be the only representation of a previously
+      // stored fact. Keep the successfully mapped rows, but do not infer
+      // absence from an incomplete authoritative scan.
+      deleted = quarantined > 0 ? 0 : civilType
         ? await tombstoneAbsentGoogleCivilObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence)
         : await tombstoneAbsentGoogleObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence);
       const completed = await db.update(googleHealthSyncCheckpoints).set({
@@ -157,11 +168,11 @@ export async function syncGoogleHealthDataType(
       await clearGoogleScanMembership(env.DB, uid, dataType, checkpoint.scanId!);
       await db.update(googleHealthConnections).set({ lastSyncAt: now, updatedAt: now })
         .where(and(eq(googleHealthConnections.firebaseUid, uid), eq(googleHealthConnections.status, "connected")));
-      return { dataType, status: "completed", pages, accepted, duplicates, deleted };
+      return { dataType, status: "completed", pages, accepted, duplicates, deleted, quarantined };
     }
 
     await releaseLease(env.DB, uid, dataType, leaseOwner, now);
-    return { dataType, status: "partial", pages, accepted, duplicates, deleted };
+    return { dataType, status: "partial", pages, accepted, duplicates, deleted, quarantined };
   } catch (error) {
     const failure = classifyFailure(error);
     const failures = checkpoint.consecutiveFailures + 1;
@@ -180,7 +191,7 @@ export async function syncGoogleHealthDataType(
     ));
     return {
       dataType, status: failure.retryable ? "retry_wait" : "blocked",
-      pages, accepted, duplicates, deleted, errorCode: failure.code,
+      pages, accepted, duplicates, deleted, quarantined, errorCode: failure.code,
     };
   }
 }
@@ -292,5 +303,22 @@ function classifyFailure(error: unknown): { code: string; retryable: boolean; re
 }
 
 function empty(dataType: GoogleHealthSyncDataType, status: "busy"): GoogleHealthSyncResult {
-  return { dataType, status, pages: 0, accepted: 0, duplicates: 0, deleted: 0 };
+  return { dataType, status, pages: 0, accepted: 0, duplicates: 0, deleted: 0, quarantined: 0 };
+}
+
+async function quarantineGooglePoint(database: D1Database, uid: string, dataType: GoogleHealthSyncDataType,
+  scanId: string, pageToken: string | null, raw: unknown, errorCode: string, now: number): Promise<void> {
+  const canonical = JSON.stringify(raw);
+  const digestBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)));
+  const digest = [...digestBytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const pointName = raw && typeof raw === "object" && typeof (raw as { name?: unknown }).name === "string"
+    ? (raw as { name: string }).name.slice(0, 256) : null;
+  await database.prepare(`
+    INSERT INTO google_health_sync_quarantine
+      (id,firebase_uid,data_type,scan_id,page_token,point_name,error_code,payload_digest,first_seen_at,last_seen_at,occurrence_count)
+    VALUES(?,?,?,?,?,?,?,?,?,?,1)
+    ON CONFLICT(firebase_uid,data_type,payload_digest) DO UPDATE SET
+      scan_id=excluded.scan_id, page_token=excluded.page_token,
+      last_seen_at=excluded.last_seen_at, occurrence_count=occurrence_count+1, error_code=excluded.error_code
+  `).bind(crypto.randomUUID(), uid, dataType, scanId, pageToken, pointName, errorCode, digest, now, now).run();
 }

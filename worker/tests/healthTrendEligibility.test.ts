@@ -9,7 +9,7 @@ const db = (env as unknown as { DB: D1Database }).DB;
 
 beforeAll(async () => {
   await db.exec("CREATE TABLE IF NOT EXISTS request_log (id integer PRIMARY KEY AUTOINCREMENT NOT NULL, firebase_uid text, path text NOT NULL, method text NOT NULL, status integer NOT NULL, latency_ms integer NOT NULL, created_at integer NOT NULL);");
-  await db.exec("CREATE TABLE IF NOT EXISTS users (firebase_uid text PRIMARY KEY NOT NULL, email text, display_name text, created_at integer NOT NULL, profile_json text, profile_updated_at integer);");
+  await db.exec("CREATE TABLE IF NOT EXISTS users (firebase_uid text PRIMARY KEY NOT NULL, email text, display_name text, created_at integer NOT NULL, profile_json text, profile_updated_at integer, civil_time_zone_id text);");
   await db.exec("CREATE TABLE IF NOT EXISTS health_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, measurement_window_seconds integer, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, granularity text NOT NULL, physical_start_at integer NOT NULL, physical_end_at integer NOT NULL, time_zone_start_id text, time_zone_end_id text, local_offset_start_minutes integer NOT NULL, local_offset_end_minutes integer NOT NULL, civil_date text NOT NULL, captured_at integer NOT NULL, synced_at integer, ingested_at integer NOT NULL, sample_count integer, expected_sample_count integer, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS health_observation_revision_unique ON health_observations (firebase_uid, provider, external_id, provider_field, revision);");
   await db.exec("CREATE TABLE IF NOT EXISTS health_civil_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, civil_date text NOT NULL, synced_at integer NOT NULL, ingested_at integer NOT NULL, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
@@ -133,7 +133,7 @@ describe("health trend data-quality eligibility", () => {
   it("selects latest revisions in SQL and fails closed across source lineages", async () => {
     __setTestVerifier(async () => ({ uid }));
     const now = Date.now();
-    await db.prepare("INSERT INTO users(firebase_uid,created_at) VALUES(?,?)").bind(uid, now).run();
+    await db.prepare("INSERT INTO users(firebase_uid,created_at,civil_time_zone_id) VALUES(?,?,?)").bind(uid, now, "Europe/Rome").run();
     const day = 86_400_000;
     await insertObservation({ id: "zero", externalId: "zero", provider: "google_health", origin: "fitbit", start: now - 4 * day, value: 0 });
     await insertObservation({ id: "missing", externalId: "missing", provider: "google_health", origin: "fitbit", start: now - 3 * day, value: null, missingReason: "not_synced" });
@@ -158,7 +158,7 @@ describe("health trend data-quality eligibility", () => {
   it("ages civil-only facts from their measurement date rather than import time", async () => {
     __setTestVerifier(async () => ({ uid }));
     const now = Date.now();
-    await db.prepare("INSERT INTO users(firebase_uid,created_at) VALUES(?,?)").bind(uid, now).run();
+    await db.prepare("INSERT INTO users(firebase_uid,created_at,civil_time_zone_id) VALUES(?,?,?)").bind(uid, now, "Europe/Rome").run();
     const oldDate = new Date(now - 10 * 86_400_000).toISOString().slice(0, 10);
     await db.prepare(`INSERT INTO health_civil_observations
       (id,firebase_uid,provider,source_family,source_origin_id,source_app,recording_method,provider_field,
