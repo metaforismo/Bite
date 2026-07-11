@@ -163,13 +163,90 @@ nonisolated struct PairedHealthDevicesDTO: Decodable, Equatable, Sendable {
 }
 
 nonisolated struct UnifiedHealthPresentationClient: Sendable {
-    var fetchPresentation: @Sendable () async throws -> UnifiedHealthPresentationDTO
+    private var presentation: @Sendable (_ forceRefresh: Bool) async throws -> UnifiedHealthPresentationDTO
     var fetchPairedDevices: @Sendable () async throws -> PairedHealthDevicesDTO
 
+    init(
+        fetchPresentation: @escaping @Sendable () async throws -> UnifiedHealthPresentationDTO,
+        fetchPairedDevices: @escaping @Sendable () async throws -> PairedHealthDevicesDTO
+    ) {
+        self.presentation = { _ in try await fetchPresentation() }
+        self.fetchPairedDevices = fetchPairedDevices
+    }
+
+    private init(
+        presentation: @escaping @Sendable (_ forceRefresh: Bool) async throws -> UnifiedHealthPresentationDTO,
+        fetchPairedDevices: @escaping @Sendable () async throws -> PairedHealthDevicesDTO
+    ) {
+        self.presentation = presentation
+        self.fetchPairedDevices = fetchPairedDevices
+    }
+
+    func fetchPresentation(forceRefresh: Bool = false) async throws -> UnifiedHealthPresentationDTO {
+        try await presentation(forceRefresh)
+    }
+
+    @MainActor
     static func live(api: BiteAPIClient) -> Self {
-        Self(
-            fetchPresentation: { try await api.get("/v1/health/presentation") },
+        let cacheKey = AuthService.shared.session?.uid ?? "signed-out"
+        return Self(
+            presentation: { forceRefresh in
+                try await UnifiedHealthPresentationCache.shared.value(for: cacheKey, forceRefresh: forceRefresh) {
+                    try await api.get("/v1/health/presentation")
+                }
+            },
             fetchPairedDevices: { try await api.get("/v1/integrations/google-health/devices") }
         )
+    }
+}
+
+/// Process-wide cache for the source-attributed health presentation shared by
+/// Today, Biology, and Coach. The actor coalesces simultaneous misses so tab
+/// construction cannot fan out identical authenticated requests.
+actor UnifiedHealthPresentationCache {
+    static let shared = UnifiedHealthPresentationCache()
+
+    private struct Entry {
+        let value: UnifiedHealthPresentationDTO
+        let storedAt: Date
+    }
+
+    private let maxAge: TimeInterval
+    private let now: @Sendable () -> Date
+    private var entries: [String: Entry] = [:]
+    private var inFlight: [String: Task<UnifiedHealthPresentationDTO, Error>] = [:]
+
+    init(maxAge: TimeInterval = 30, now: @escaping @Sendable () -> Date = Date.init) {
+        self.maxAge = maxAge
+        self.now = now
+    }
+
+    func value(
+        for cacheKey: String = "test",
+        forceRefresh: Bool = false,
+        fetch: @escaping @Sendable () async throws -> UnifiedHealthPresentationDTO
+    ) async throws -> UnifiedHealthPresentationDTO {
+        if !forceRefresh,
+           let entry = entries[cacheKey],
+           now().timeIntervalSince(entry.storedAt) < maxAge {
+            return entry.value
+        }
+        if let inFlight = inFlight[cacheKey] { return try await inFlight.value }
+
+        let task = Task { try await fetch() }
+        inFlight[cacheKey] = task
+        do {
+            let value = try await task.value
+            entries[cacheKey] = Entry(value: value, storedAt: now())
+            inFlight[cacheKey] = nil
+            return value
+        } catch {
+            inFlight[cacheKey] = nil
+            throw error
+        }
+    }
+
+    func invalidate(cacheKey: String) {
+        entries[cacheKey] = nil
     }
 }

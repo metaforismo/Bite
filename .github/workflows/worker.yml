@@ -33,6 +33,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run db:migrate:check
+      - run: npm run perf:verify
       - run: npm run deploy:check
       - run: npm audit --omit=optional --audit-level=high
       - name: Validate committed release configuration contract

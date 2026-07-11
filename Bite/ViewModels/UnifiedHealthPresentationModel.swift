@@ -19,13 +19,13 @@ final class UnifiedHealthPresentationModel {
         self.client = client
     }
 
-    func load() async {
+    func load(forceRefresh: Bool = false) async {
         generation += 1
         let request = generation
         let previous = phase
         if case .loaded = previous { } else { phase = .loading }
         do {
-            let presentation = try await client.fetchPresentation()
+            let presentation = try await client.fetchPresentation(forceRefresh: forceRefresh)
             guard request == generation else { return }
             guard presentation.schemaVersion == 1 else {
                 phase = .unavailable("Health data uses a newer format. Update Bite to view it.")

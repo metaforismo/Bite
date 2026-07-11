@@ -72,3 +72,9 @@ BiteWidgets/       Home Screen widgets + workout Live Activity
 ```
 
 The chat UI renders **artifacts**: typed cards (food cart, workout, training plan, lab report, check in, charts) emitted by tools during a turn. `ArtifactRouterView` maps artifact types to SwiftUI cards, so a new tool with a new artifact only needs a card view and a router case.
+
+# iOS presentation performance contract
+
+Today, Biology, and Coach consume the same source-attributed health presentation. Their independent SwiftUI lifecycles must not produce three identical authenticated requests. `UnifiedHealthPresentationCache` therefore owns a short-lived process cache, isolated by authenticated user ID, and coalesces concurrent misses. Normal tab loads accept a value for 30 seconds; user-initiated retry explicitly bypasses the cached value. Failed refreshes are not cached, and the presentation model retains a previously loaded authoritative value.
+
+Performance verification is deterministic: unit tests assert fetch counts for cache hits, concurrent misses, and forced refresh. They deliberately avoid wall-clock latency thresholds, which are unstable across CI and simulators. Runtime regressions should be investigated with the SwiftUI and Time Profiler instruments against a Release build; do not add timing assertions to the unit suite.

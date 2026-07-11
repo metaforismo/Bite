@@ -225,7 +225,7 @@ struct CoachView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 3, ordering: .physiology) {
-                Task { await unifiedHealth.load() }
+                Task { await unifiedHealth.load(forceRefresh: true) }
             }
             .accessibilityIdentifier("coach.unifiedHealth")
             agentCapabilityStrip

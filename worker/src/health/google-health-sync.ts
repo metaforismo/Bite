@@ -267,10 +267,11 @@ export async function ensureGoogleHealthSyncCheckpoints(
  */
 export async function runGoogleHealthSyncSweep(
   env: Env,
-  options: { now?: number; maxJobs?: number } = {}
+  options: { now?: number; maxJobs?: number; concurrency?: number } = {}
 ): Promise<GoogleHealthSyncResult[]> {
   const now = options.now ?? Date.now();
   const maxJobs = Math.min(Math.max(options.maxJobs ?? 16, 1), 32);
+  const concurrency = Math.min(Math.max(options.concurrency ?? 4, 1), 8);
   const officialPlaceholders = GOOGLE_HEALTH_SYNC_DATA_TYPES.map(() => "?").join(",");
   const unseeded = await env.DB.prepare(`
     SELECT connection.firebase_uid AS firebaseUid
@@ -286,8 +287,14 @@ export async function runGoogleHealthSyncSweep(
   `).bind(...GOOGLE_HEALTH_SYNC_DATA_TYPES, GOOGLE_HEALTH_SYNC_DATA_TYPES.length).all<{ firebaseUid: string }>();
   for (const row of unseeded.results) await ensureGoogleHealthSyncCheckpoints(env.DB, row.firebaseUid, now);
 
-  const due = await env.DB.prepare(`
-    SELECT checkpoint.firebase_uid AS firebaseUid, checkpoint.data_type AS dataType
+  const due = await env.DB.prepare(`WITH eligible AS (
+    SELECT checkpoint.firebase_uid AS firebaseUid, checkpoint.data_type AS dataType,
+      checkpoint.last_success_at AS lastSuccessAt, checkpoint.next_poll_at AS nextPollAt,
+      checkpoint.updated_at AS updatedAt, connection.updated_at AS connectionUpdatedAt,
+      ROW_NUMBER() OVER (PARTITION BY checkpoint.firebase_uid ORDER BY
+        CASE WHEN checkpoint.last_success_at IS NULL THEN 0 ELSE 1 END ASC,
+        COALESCE(checkpoint.next_poll_at, 0) ASC, checkpoint.updated_at ASC, checkpoint.data_type ASC
+      ) AS userTurn
     FROM google_health_sync_checkpoints AS checkpoint
     JOIN google_health_connections AS connection
       ON connection.firebase_uid = checkpoint.firebase_uid
@@ -297,22 +304,27 @@ export async function runGoogleHealthSyncSweep(
       AND (checkpoint.lease_expires_at IS NULL OR checkpoint.lease_expires_at <= ?)
       AND (checkpoint.next_attempt_at IS NULL OR checkpoint.next_attempt_at <= ?)
       AND (checkpoint.next_poll_at IS NULL OR checkpoint.next_poll_at <= ?)
-    ORDER BY
-      CASE WHEN checkpoint.last_success_at IS NULL THEN 0 ELSE 1 END ASC,
-      COALESCE(checkpoint.next_poll_at, 0) ASC,
-      checkpoint.updated_at ASC,
-      checkpoint.firebase_uid ASC,
-      checkpoint.data_type ASC
+  ) SELECT firebaseUid,dataType FROM eligible
+    ORDER BY userTurn ASC,
+      CASE WHEN lastSuccessAt IS NULL THEN 0 ELSE 1 END ASC,
+      connectionUpdatedAt ASC, COALESCE(nextPollAt, 0) ASC, updatedAt ASC, firebaseUid ASC, dataType ASC
     LIMIT ?
   `).bind(...GOOGLE_HEALTH_SYNC_DATA_TYPES, now, now, now, maxJobs).all<{ firebaseUid: string; dataType: GoogleHealthSyncDataType }>();
-  const results: GoogleHealthSyncResult[] = [];
-  for (const job of due.results) {
-    if (!GOOGLE_HEALTH_SYNC_DATA_TYPES.includes(job.dataType)) continue;
-    if (await hasActiveDeletion(env, job.firebaseUid)) continue;
-    results.push(await syncGoogleHealthDataType(env, job.firebaseUid, job.dataType, {
-      maxPages: 1, backfillDays: 42, now,
-    }));
-  }
+  return mapBounded(due.results.filter((job) => GOOGLE_HEALTH_SYNC_DATA_TYPES.includes(job.dataType)), concurrency, async (job) => {
+    if (await hasActiveDeletion(env, job.firebaseUid)) return null;
+    return syncGoogleHealthDataType(env, job.firebaseUid, job.dataType, { maxPages: 1, backfillDays: 42, now });
+  }).then((items) => items.filter((item): item is GoogleHealthSyncResult => item !== null));
+}
+
+async function mapBounded<T, R>(items: T[], concurrency: number, operation: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await operation(items[index]);
+    }
+  }));
   return results;
 }
 
