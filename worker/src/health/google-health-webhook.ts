@@ -62,8 +62,9 @@ export async function enqueueGoogleHealthWebhook(
   return (inserted.meta.changes ?? 0) === 1 ? "accepted" : "duplicate";
 }
 
-export async function runGoogleHealthWebhookInbox(env: Env, options: { now?: number; limit?: number } = {}): Promise<void> {
+export async function runGoogleHealthWebhookInbox(env: Env, options: { now?: number; limit?: number; concurrency?: number } = {}): Promise<void> {
   const now = options.now ?? Date.now();
+  const concurrency = Math.min(Math.max(options.concurrency ?? 4, 1), 8);
   await cleanupDeadLetterRepairs(env, now);
   const due = await env.DB.prepare(`
     SELECT id FROM google_health_webhook_inbox
@@ -71,7 +72,11 @@ export async function runGoogleHealthWebhookInbox(env: Env, options: { now?: num
        AND (lease_expires_at IS NULL OR lease_expires_at <= ?1)
      ORDER BY received_at ASC LIMIT ?2
   `).bind(now, Math.min(Math.max(options.limit ?? 16, 1), 32)).all<{ id: string }>();
-  for (const row of due.results ?? []) await drainOne(env, row.id, now);
+  const rows = due.results ?? [];
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, rows.length) }, async () => {
+    while (cursor < rows.length) await drainOne(env, rows[cursor++].id, now);
+  }));
 }
 
 async function drainOne(env: Env, id: string, now: number): Promise<void> {

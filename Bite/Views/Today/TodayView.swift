@@ -40,7 +40,7 @@ struct TodayView: View {
                 statusPills
                 dashboardSection(projection)
                 UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 4, ordering: .todayVitals) {
-                    Task { await unifiedHealth.load() }
+                    Task { await unifiedHealth.load(forceRefresh: true) }
                 }
                 .padding(.horizontal, 20)
                 .accessibilityIdentifier("today.unifiedHealth")

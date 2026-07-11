@@ -40,6 +40,9 @@ afterEach(async () => {
   await db.prepare("DELETE FROM google_health_connections WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_device_caches WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM users WHERE firebase_uid = ?").bind(uid).run();
+  await db.prepare("DELETE FROM google_health_sync_checkpoints WHERE firebase_uid LIKE 'perf-user-%'").run();
+  await db.prepare("DELETE FROM google_health_connections WHERE firebase_uid LIKE 'perf-user-%'").run();
+  await db.prepare("DELETE FROM users WHERE firebase_uid LIKE 'perf-user-%'").run();
 });
 
 async function connect() {
@@ -415,6 +418,61 @@ describe("Google Health fixed-window sync", () => {
     expect(results).toHaveLength(4);
     expect(results.every((result) => result.status === "partial" && result.pages === 1)).toBe(true);
     expect(new Set(calls).size).toBe(4);
+  });
+
+  it("gives distinct users the first scheduler turn and bounds concurrent jobs", async () => {
+    for (const suffix of ["a", "b", "c"]) {
+      const user = `perf-user-${suffix}`;
+      await db.prepare("INSERT INTO users(firebase_uid,created_at) VALUES(?,?)").bind(user, now).run();
+      const access = await encryptGoogleSecret("access", user, "access_token", "connection", key);
+      const refresh = await encryptGoogleSecret("refresh", user, "refresh_token", "connection", key);
+      await db.prepare(`INSERT INTO google_health_connections
+        (firebase_uid,health_user_id,encrypted_access_token,encrypted_refresh_token,access_token_expires_at,
+         granted_scopes_json,status,token_version,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .bind(user, `health-${suffix}`, access, refresh, Date.now() + 86_400_000, "[]", "connected", 1, now, now).run();
+    }
+    let active = 0; let peak = 0;
+    __setGoogleHealthDataTransportForTests((async () => {
+      active += 1; peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return Response.json({ dataPoints: [] });
+    }) as typeof fetch, async () => undefined);
+    const results = await runGoogleHealthSyncSweep(env as any, { now, maxJobs: 3, concurrency: 2 });
+    expect(results).toHaveLength(3);
+    expect(peak).toBe(2);
+    const users = await db.prepare(`SELECT firebase_uid AS uid,COUNT(*) AS count FROM google_health_sync_checkpoints
+      WHERE firebase_uid LIKE 'perf-user-%' AND last_success_at IS NOT NULL GROUP BY firebase_uid`).all<any>();
+    expect(users.results.map((row: any) => row.uid).sort()).toEqual(["perf-user-a", "perf-user-b", "perf-user-c"]);
+  });
+
+  it("rotates fairly across more users than the sweep limit without starvation", async () => {
+    const expected = ["perf-user-a", "perf-user-b", "perf-user-c", "perf-user-d", "perf-user-e"];
+    for (const suffix of ["a", "b", "c", "d", "e"]) {
+      const user = `perf-user-${suffix}`;
+      await db.prepare("INSERT INTO users(firebase_uid,created_at) VALUES(?,?)").bind(user, now).run();
+      const access = await encryptGoogleSecret("access", user, "access_token", "connection", key);
+      const refresh = await encryptGoogleSecret("refresh", user, "refresh_token", "connection", key);
+      await db.prepare(`INSERT INTO google_health_connections
+        (firebase_uid,health_user_id,encrypted_access_token,encrypted_refresh_token,access_token_expires_at,
+         granted_scopes_json,status,token_version,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .bind(user, `rotation-${suffix}`, access, refresh, Date.now() + 86_400_000, "[]", "connected", 1, now, now).run();
+    }
+    __setGoogleHealthDataTransportForTests((async () => Response.json({ dataPoints: [] })) as typeof fetch, async () => undefined);
+    const servedBySweep: string[][] = [];
+    for (let sweep = 1; sweep <= 3; sweep++) {
+      await runGoogleHealthSyncSweep(env as any, { now: now + sweep, maxJobs: 2, concurrency: 1 });
+      const served = await db.prepare(`SELECT firebase_uid AS uid FROM google_health_connections
+        WHERE firebase_uid LIKE 'perf-user-%' AND updated_at=? ORDER BY firebase_uid`)
+        .bind(now + sweep).all<{ uid: string }>();
+      servedBySweep.push(served.results.map((row) => row.uid));
+    }
+    expect(servedBySweep).toEqual([
+      ["perf-user-a", "perf-user-b"],
+      ["perf-user-c", "perf-user-d"],
+      ["perf-user-a", "perf-user-e"],
+    ]);
+    expect(new Set(servedBySweep.flat())).toEqual(new Set(expected));
   });
 
   it("filters webhook repair checkpoints before the polling LIMIT", async () => {

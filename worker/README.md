@@ -86,6 +86,10 @@ curl -H "Authorization: Bearer $FIREBASE_ID_TOKEN" http://localhost:8787/v1/heal
 
 ## Test
 
+Query plans and bounded scheduler invariants are documented in
+[`../docs/worker-performance.md`](../docs/worker-performance.md). Run
+`npm run perf:verify` whenever health storage or scheduling queries change.
+
 ```sh
 pnpm test
 ```

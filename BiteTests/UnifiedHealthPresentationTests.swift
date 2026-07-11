@@ -105,6 +105,95 @@ struct UnifiedHealthPresentationTests {
         #expect(model.presentation == expected)
     }
 
+    @Test("Presentation cache reuses a fresh response deterministically")
+    func presentationCacheHitAvoidsDuplicateFetch() async throws {
+        let expected = try Self.presentation()
+        let counter = FetchCounter(value: expected)
+        let cache = UnifiedHealthPresentationCache(maxAge: 30)
+
+        let first = try await cache.value { try await counter.fetch() }
+        let second = try await cache.value { try await counter.fetch() }
+
+        #expect(first == expected)
+        #expect(second == expected)
+        #expect(await counter.count == 1)
+    }
+
+    @Test("Presentation cache coalesces simultaneous misses")
+    func presentationCacheCoalescesConcurrentFetches() async throws {
+        let expected = try Self.presentation()
+        let counter = FetchCounter(value: expected, yields: 10)
+        let cache = UnifiedHealthPresentationCache(maxAge: 30)
+
+        async let first = cache.value { try await counter.fetch() }
+        async let second = cache.value { try await counter.fetch() }
+        let values = try await [first, second]
+
+        #expect(values == [expected, expected])
+        #expect(await counter.count == 1)
+    }
+
+    @Test("Forced refresh bypasses a fresh presentation cache entry")
+    func presentationCacheForceRefreshes() async throws {
+        let expected = try Self.presentation()
+        let counter = FetchCounter(value: expected)
+        let cache = UnifiedHealthPresentationCache(maxAge: 30)
+
+        _ = try await cache.value { try await counter.fetch() }
+        _ = try await cache.value(forceRefresh: true) { try await counter.fetch() }
+
+        #expect(await counter.count == 2)
+    }
+
+    @Test("Presentation cache never crosses authenticated accounts")
+    func presentationCacheIsIsolatedByAccount() async throws {
+        let expected = try Self.presentation()
+        let counter = FetchCounter(value: expected)
+        let cache = UnifiedHealthPresentationCache(maxAge: 30)
+
+        _ = try await cache.value(for: "account-a") { try await counter.fetch() }
+        _ = try await cache.value(for: "account-b") { try await counter.fetch() }
+        _ = try await cache.value(for: "account-a") { try await counter.fetch() }
+
+        await cache.invalidate(cacheKey: "account-a")
+        _ = try await cache.value(for: "account-a") { try await counter.fetch() }
+        _ = try await cache.value(for: "account-b") { try await counter.fetch() }
+
+        #expect(await counter.count == 3)
+    }
+
+    @Test("Presentation cache expires exactly at its TTL boundary")
+    func presentationCacheTTLBoundaryUsesInjectedClock() async throws {
+        let expected = try Self.presentation()
+        let counter = FetchCounter(value: expected)
+        let clock = TestClock(Date(timeIntervalSince1970: 1_000))
+        let cache = UnifiedHealthPresentationCache(maxAge: 30, now: { clock.now })
+
+        _ = try await cache.value { try await counter.fetch() }
+        clock.advance(by: 29.999)
+        _ = try await cache.value { try await counter.fetch() }
+        #expect(await counter.count == 1)
+
+        clock.advance(by: 0.001)
+        _ = try await cache.value { try await counter.fetch() }
+        #expect(await counter.count == 2)
+    }
+
+    @Test("Failed presentation fetch is never cached")
+    func presentationCacheRetriesAfterFailure() async throws {
+        let expected = try Self.presentation()
+        let counter = FailOnceFetchCounter(value: expected)
+        let cache = UnifiedHealthPresentationCache(maxAge: 30)
+
+        await #expect(throws: TestFailure.self) {
+            _ = try await cache.value { try await counter.fetch() }
+        }
+        let recovered = try await cache.value { try await counter.fetch() }
+
+        #expect(recovered == expected)
+        #expect(await counter.count == 2)
+    }
+
     @Test("Cancelled device refresh restores a stable phase")
     @MainActor
     func cancelledDeviceRefreshDoesNotStickLoading() async {
@@ -168,6 +257,49 @@ private actor SequencedPresentation {
         if returned { throw TestFailure.offline }
         returned = true
         return first
+    }
+}
+
+private actor FetchCounter {
+    private(set) var count = 0
+    private let value: UnifiedHealthPresentationDTO
+    private let yields: Int
+
+    init(value: UnifiedHealthPresentationDTO, yields: Int = 0) {
+        self.value = value
+        self.yields = yields
+    }
+
+    func fetch() async throws -> UnifiedHealthPresentationDTO {
+        count += 1
+        for _ in 0..<yields { await Task.yield() }
+        return value
+    }
+}
+
+private actor FailOnceFetchCounter {
+    private(set) var count = 0
+    private let value: UnifiedHealthPresentationDTO
+
+    init(value: UnifiedHealthPresentationDTO) { self.value = value }
+
+    func fetch() throws -> UnifiedHealthPresentationDTO {
+        count += 1
+        if count == 1 { throw TestFailure.offline }
+        return value
+    }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ value: Date) { self.value = value }
+
+    var now: Date { lock.withLock { value } }
+
+    func advance(by interval: TimeInterval) {
+        lock.withLock { value = value.addingTimeInterval(interval) }
     }
 }
 

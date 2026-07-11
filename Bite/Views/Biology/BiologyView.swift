@@ -42,7 +42,7 @@ struct BiologyView: View {
                         .askCoachContext("Explain my clinical Phenotypic Age result, its required inputs, and its limits.")
                     systemsMonitor
                     UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 8, ordering: .physiology) {
-                        Task { await unifiedHealth.load() }
+                        Task { await unifiedHealth.load(forceRefresh: true) }
                     }
                     .accessibilityIdentifier("biology.unifiedHealth")
                     if phenotypicHistory.count >= 2 {
