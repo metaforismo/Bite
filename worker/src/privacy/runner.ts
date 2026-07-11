@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import { runArchiveStep } from "./archive";
 import { runDeletionStep } from "./deletion";
+import { logOperationalError } from "../observability";
 
 const LEASE_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 100;
@@ -74,7 +75,7 @@ export async function runPrivacyJobStep(env: Env, jobId: string): Promise<void> 
        WHERE id = ?1 AND lease_owner = ?2
     `).bind(jobId, leaseOwner).run();
   } catch (error) {
-    console.error("[privacy-runner] step failed", { jobId, stage: claimed.stage, error });
+    logOperationalError("error", "privacy_job_step_failed", { stage: claimed.stage }, error);
     const failures = claimed.attempt_count + 1;
     const terminal = failures >= MAX_ATTEMPTS;
     const delay = Math.min(60 * 60_000, 1_000 * 2 ** Math.min(10, claimed.attempt_count));

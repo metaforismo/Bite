@@ -3,7 +3,8 @@ import { cors } from "hono/cors";
 import type { AppBindings } from "./types";
 import { firebaseAuth } from "./middleware/auth";
 import { privacyBarrier } from "./privacy/barrier";
-import { requestLogger } from "./middleware/log";
+import { requestLogger, routeTemplate } from "./middleware/log";
+import { authenticatedRateLimit, cleanupExpiredRateLimits, publicIpRateLimit } from "./middleware/rate-limit";
 import healthRoute from "./routes/health";
 import usersRoute from "./routes/users";
 import chatRoute from "./routes/chat";
@@ -48,12 +49,14 @@ app.use(
     },
     allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    exposeHeaders: ["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"],
     maxAge: 600,
   })
 );
 
 // Request logging on every request (including unauthenticated ones).
 app.use("*", requestLogger());
+app.use("*", publicIpRateLimit());
 
 // Public root.
 app.get("/", (c) =>
@@ -67,6 +70,7 @@ app.route("/", googleHealthCallbackRoutes);
 // Authenticated API surface.
 const v1 = new Hono<AppBindings>();
 v1.use("*", firebaseAuth());
+v1.use("*", authenticatedRateLimit());
 v1.use("*", privacyBarrier());
 v1.route("/", healthRoute);
 v1.route("/", usersRoute);
@@ -83,8 +87,14 @@ app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.
 app.onError((err, c) => {
-  console.error("[onError]", err);
-  return c.json({ error: "internal_error" }, 500);
+  c.set("outcomeCode", "internal_error");
+  console.error(JSON.stringify({
+    event: "unhandled_error",
+    requestId: c.get("requestId"),
+    route: routeTemplate(new URL(c.req.url).pathname),
+    errorType: err instanceof Error ? err.name : "unknown",
+  }));
+  return c.json({ error: "internal_error", requestId: c.get("requestId") }, 500);
 });
 
 app.notFound((c) => c.json({ error: "not_found" }, 404));
@@ -103,6 +113,7 @@ export default {
       cleanupExpiredGoogleHealthOauthAttempts(env),
       retryPendingGoogleHealthRevocations(env),
       cleanupExpiredPrivacyExports(env),
+      cleanupExpiredRateLimits(env),
     ]).then(() => undefined));
   },
 };

@@ -10,6 +10,7 @@
  */
 
 import type { OpenAIToolSpec, ToolContext, ToolDefinition } from "./types";
+import { logOperationalError } from "../observability";
 
 import { getProfileTool } from "./getProfile";
 import { getDayLogTool } from "./getDayLog";
@@ -172,7 +173,7 @@ export class ToolRegistry {
     try {
       result = await tool.run(inputCheck.data, ctx);
     } catch (err) {
-      console.error(`[tools] ${name} threw`, err);
+      logOperationalError("error", "tool_execution_failed", { tool: name }, err);
       return {
         tool: name,
         output: { error: (err as Error).message ?? "tool_failed" },
@@ -183,7 +184,7 @@ export class ToolRegistry {
 
     const outputCheck = tool.output.safeParse(result);
     if (!outputCheck.success) {
-      console.error(`[tools] ${name} returned invalid output`, outputCheck.error);
+      logOperationalError("error", "tool_output_invalid", { tool: name });
       return {
         tool: name,
         output: {

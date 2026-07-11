@@ -20,6 +20,8 @@ export interface Env {
   GOOGLE_HEALTH_APP_CALLBACK_URL: string;
   /** Must remain false until deployed pre-ledger file vectors are audited or the index is rebuilt. */
   LEGACY_FILE_VECTOR_AUDIT_COMPLETE: string;
+  /** Explicit deployment switch; production must be true, tests may isolate the middleware. */
+  ABUSE_RATE_LIMIT_ENABLED: string;
 
   // Secrets (set via `wrangler secret put`)
   OPENROUTER_API_KEY: string;
@@ -31,6 +33,8 @@ export interface Env {
   GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY: string;
   /** HMAC key used to replace raw Firebase UIDs in completed privacy receipts. */
   PRIVACY_SUBJECT_HMAC_KEY: string;
+  /** Independent HMAC key for pseudonymous abuse-control subjects. */
+  ABUSE_HMAC_KEY: string;
   /** Non-secret label stored with each ciphertext to support controlled rotation. */
   FILE_ENCRYPTION_KEY_ID?: string;
   /** Optional one-generation fallback used only while re-encrypting old objects. */
@@ -49,6 +53,10 @@ export interface Variables {
   uid?: string;
   email?: string;
   requestStartMs?: number;
+  /** Server-generated correlation id returned in every response. */
+  requestId?: string;
+  /** Low-cardinality, non-sensitive operational outcome. */
+  outcomeCode?: string;
   /** Firebase ID-token authentication time, Unix seconds. */
   authTime?: number;
   authProvider?: string;

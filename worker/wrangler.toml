@@ -31,6 +31,7 @@ GOOGLE_HEALTH_REDIRECT_URI = "https://YOUR_WORKER_DOMAIN/oauth/google-health/cal
 GOOGLE_HEALTH_APP_CALLBACK_URL = "com.giannicolafrancesco.bite.oauth://google-health"
 FILE_ENCRYPTION_KEY_ID = "v1"
 LEGACY_FILE_VECTOR_AUDIT_COMPLETE = "false"
+ABUSE_RATE_LIMIT_ENABLED = "true"
 
 # Secrets to set via `wrangler secret put`:
 #   OPENROUTER_API_KEY
@@ -41,6 +42,7 @@ LEGACY_FILE_VECTOR_AUDIT_COMPLETE = "false"
 #   GOOGLE_HEALTH_CLIENT_SECRET
 #   GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY  (separate 32-byte hex)
 #   PRIVACY_SUBJECT_HMAC_KEY            (independent random secret, 32+ chars)
+#   ABUSE_HMAC_KEY                      (different independent random secret, 32+ chars)
 # Optional rotation values:
 #   FILE_ENCRYPTION_KEY_ID              (non-secret var, e.g. "2026-07")
 #   FILE_ENCRYPTION_PREVIOUS_KEY_ID     (non-secret var during migration)

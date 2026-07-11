@@ -46,6 +46,7 @@ import { buildRegistry } from "../tools/registry";
 import type { ArtifactEmission, HealthSnapshot, ThinkingStepEmission } from "../tools/types";
 import { extractAndStoreMemories } from "../llm/memory";
 import { hasActiveDeletion } from "../privacy/barrier";
+import { logOperationalError } from "../observability";
 
 const router = new Hono<AppBindings>();
 
@@ -395,7 +396,7 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
   } catch (err) {
     if (signal?.aborted) return;
     // Never leak provider/internal error text to the client.
-    console.error("[chat-stream] turn failed", err);
+    logOperationalError("error", "chat_turn_failed", {}, err);
     yield {
       type: "error",
       data: { message: "The coach hit a problem generating a reply. Please try again." },
@@ -466,7 +467,7 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
       });
     }
   } catch (err) {
-    console.warn("[chat-stream] memory extraction failed", err);
+    logOperationalError("warn", "chat_memory_extraction_failed", {}, err);
   }
 }
 

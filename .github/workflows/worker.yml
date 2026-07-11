@@ -5,11 +5,13 @@ on:
     paths:
       - "worker/**"
       - ".github/workflows/worker.yml"
+      - "scripts/**"
   push:
     branches: [main]
     paths:
       - "worker/**"
       - ".github/workflows/worker.yml"
+      - "scripts/**"
 
 permissions:
   contents: read
@@ -31,4 +33,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run db:migrate:check
+      - run: npm run deploy:check
       - run: npm audit --omit=optional --audit-level=high
+      - name: Validate committed release configuration contract
+        working-directory: .
+        run: node scripts/validate-release-config.mjs repository
