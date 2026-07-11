@@ -5,6 +5,7 @@ struct BiteShell: View {
     @Binding var pendingDeepLink: BiteDeepLink?
     @State private var router = BiteRouter()
     @State private var keyboard = KeyboardObserver()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var morphNS
 
     init(userProfile: Binding<UserProfile>, pendingDeepLink: Binding<BiteDeepLink?> = .constant(nil)) {
@@ -21,8 +22,8 @@ struct BiteShell: View {
             ZStack {
                 // Home layer — always rendered, pushed back when an overlay is on top.
                 homeLayer
-                    .scaleEffect(overlayActive ? 0.94 : 1, anchor: UnitPoint(x: 0.5, y: 0.6))
-                    .blur(radius: overlayActive ? 8 : 0)
+                    .scaleEffect(overlayActive && !reduceMotion ? 0.94 : 1, anchor: UnitPoint(x: 0.5, y: 0.6))
+                    .blur(radius: overlayActive && !reduceMotion ? 8 : 0)
                     .brightness(overlayActive ? -0.04 : 0)
                     .animation(BiteMotion.homePushBack, value: overlayActive)
                     .allowsHitTesting(!overlayActive)
@@ -36,8 +37,8 @@ struct BiteShell: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(BiteGradientBackground(style: .coach))
                     .opacity(router.route == .chat ? 1 : 0)
-                    .scaleEffect(router.route == .chat ? 1 : 0.985, anchor: .bottom)
-                    .offset(y: router.route == .chat ? 0 : 18)
+                    .scaleEffect(router.route == .chat || reduceMotion ? 1 : 0.985, anchor: .bottom)
+                    .offset(y: router.route == .chat || reduceMotion ? 0 : 18)
                     .allowsHitTesting(router.route == .chat)
                     .animation(BiteMotion.chatMorph, value: router.route)
                     .zIndex(2)

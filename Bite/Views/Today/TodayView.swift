@@ -117,6 +117,8 @@ struct TodayView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Account")
+                .accessibilityHint("Opens settings")
+                .accessibilityIdentifier("today.account")
             }
         }
     }

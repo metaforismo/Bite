@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "commitSha": "",
+  "completedAt": "",
+  "owner": "",
+  "environment": "staging",
+  "dataKind": "real_synced_fitbit_data",
+  "evidence": [],
+  "checks": [
+    { "id": "oauth_system_browser", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "minimum_scopes", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "identity_binding", "status": "pending", "evidenceIds": [], "notes": "Do not record the Google health user ID." },
+    { "id": "paired_device_inventory", "status": "pending", "evidenceIds": [], "notes": "Record product/capabilities only; redact stable identifiers." },
+    { "id": "real_record_provenance", "status": "pending", "evidenceIds": [], "notes": "Use a real synced record; redact provider record and source IDs." },
+    { "id": "partial_permission", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "token_refresh", "status": "pending", "evidenceIds": [], "notes": "Never record tokens." },
+    { "id": "incremental_sync", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "correction_and_tombstone", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "offline_and_resume", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "disconnect_revoke_delete", "status": "pending", "evidenceIds": [], "notes": "" },
+    { "id": "healthspan_claim_boundary", "status": "pending", "evidenceIds": [], "notes": "Confirm no wearable biological age, pace-of-aging, or Recovery score." }
+  ]
+}

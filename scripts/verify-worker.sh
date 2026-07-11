@@ -7,5 +7,6 @@ cd "$ROOT/worker"
 npm run typecheck
 npm test
 npm run db:migrate:check
+npm run science:verify
 npm run deploy:check
 npm audit --omit=optional --audit-level=high

@@ -44,6 +44,20 @@ xcodebuild \
   test-without-building \
   -only-testing:BiteTests
 
+# UI tests need an installable, ad-hoc-signed simulator app. Run the two
+# deterministic accessibility journeys explicitly; launch performance remains
+# a developer benchmark rather than a merge gate.
+xcodebuild \
+  -project Bite.xcodeproj \
+  -scheme Bite \
+  -configuration Debug \
+  -destination "$DESTINATION" \
+  -derivedDataPath "$DERIVED_DATA" \
+  -skipPackagePluginValidation \
+  test \
+  -only-testing:BiteUITests/BiteUITests/testPrimaryTabsAreReachableAndSelected \
+  -only-testing:BiteUITests/BiteUITests/testGoogleHealthSettingsFlowAtAccessibilityTextSize
+
 xcodebuild \
   -project Bite.xcodeproj \
   -scheme Bite \

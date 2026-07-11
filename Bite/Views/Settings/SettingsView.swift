@@ -264,6 +264,7 @@ struct SettingsView: View {
                 } label: {
                     Label("Manage health sources", systemImage: "heart.text.clipboard")
                 }
+                .accessibilityIdentifier("settings.healthSources")
             } header: {
                 Text("Health Data")
             } footer: {

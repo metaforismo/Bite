@@ -12,6 +12,15 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     globals: true,
+    // Node-only filesystem/security contract tests live under scripts/ and run
+    // via `npm run science:verify`; never load them into workerd.
+    include: ["tests/**/*.test.ts"],
+    // Workerd shares the local D1/WAL runtime across this project. Parallel
+    // file startup has produced nondeterministic SQLITE_IOERR_SHMSIZE and
+    // native SIGSEGV failures under constrained CI/local disks even after all
+    // assertions pass. Serialize files; individual tests still exercise the
+    // real Workers runtime and bindings.
+    fileParallelism: false,
   },
   plugins: [
     cloudflareTest({
