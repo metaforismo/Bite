@@ -3,6 +3,7 @@ import type { AppBindings } from "../types";
 import { downloadArchiveEntry } from "../privacy/archive";
 import { idempotencyKeyHash, subjectDigest } from "../privacy/subject";
 import { runPrivacyJobStep } from "../privacy/runner";
+import { logOperationalError } from "../observability";
 
 const router = new Hono<AppBindings>();
 const RECENT_AUTH_SECONDS = 5 * 60;
@@ -183,7 +184,7 @@ router.post("/privacy/account-deletions", async (c) => {
   } catch (error) {
     // A different idempotency key while an active deletion exists resolves to
     // that same durable job rather than creating overlapping erasures.
-    console.info("[privacy] active deletion reused", error);
+    logOperationalError("info", "privacy_active_deletion_reused", {}, error);
   }
   const job = await c.env.DB.prepare(`
     SELECT id, kind, status, stage, requested_at, started_at, completed_at,

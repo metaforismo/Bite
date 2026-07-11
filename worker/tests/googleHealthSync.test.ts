@@ -43,7 +43,10 @@ async function connect() {
   const access = await encryptGoogleSecret("valid-access", uid, "access_token", "connection", key);
   const refresh = await encryptGoogleSecret("refresh", uid, "refresh_token", "connection", key);
   await db.prepare("INSERT INTO google_health_connections(firebase_uid,health_user_id,encrypted_access_token,encrypted_refresh_token,access_token_expires_at,granted_scopes_json,status,token_version,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-    .bind(uid, "google-health-sync-id", access, refresh, now + 86_400_000, "[]", "connected", 1, now, now).run();
+    // Token validity is evaluated against the runtime clock, while sync window
+    // assertions intentionally use the fixed fixture date above. Keep those
+    // clocks independent so the test does not expire when the calendar moves.
+    .bind(uid, "google-health-sync-id", access, refresh, Date.now() + 86_400_000, "[]", "connected", 1, now, now).run();
 }
 
 const source = {

@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { memories } from "../db/schema";
 import { defineTool } from "./types";
 import { deleteMemoryEmbedding } from "../llm/embed";
+import { logOperationalError } from "../observability";
 
 const Output = z.object({
   removed: z.boolean(),
@@ -46,10 +47,7 @@ export const removeMemoryTool = defineTool({
     try {
       await deleteMemoryEmbedding(args.id, ctx.env);
     } catch (err) {
-      console.warn(
-        "[removeMemory] embedding delete failed:",
-        (err as Error).message
-      );
+      logOperationalError("warn", "memory_embedding_delete_failed", {}, err);
     }
     return { removed: true, id: args.id };
   },

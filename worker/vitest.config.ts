@@ -33,6 +33,8 @@ export default defineConfig({
             "1111111111111111111111111111111111111111111111111111111111111111",
           PRIVACY_SUBJECT_HMAC_KEY:
             "test-privacy-subject-hmac-key-32-bytes-minimum",
+          ABUSE_HMAC_KEY:
+            "test-abuse-hmac-key-independent-32-bytes-minimum",
         },
       },
     }),

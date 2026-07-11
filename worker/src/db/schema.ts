@@ -557,6 +557,19 @@ export const requestLog = sqliteTable("request_log", {
   createdAt: integer("created_at", { mode: "number" }).notNull(),
 });
 
+// Durable fixed-window counters. subjectDigest is an HMAC pseudonym; the raw
+// Firebase UID or client IP never enters this operational table.
+export const abuseRateLimits = sqliteTable("abuse_rate_limits", {
+  namespace: text("namespace").notNull(),
+  subjectDigest: text("subject_digest").notNull(),
+  windowStart: integer("window_start", { mode: "number" }).notNull(),
+  requestCount: integer("request_count").notNull(),
+  expiresAt: integer("expires_at", { mode: "number" }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.namespace, table.subjectDigest, table.windowStart] }),
+  index("abuse_rate_limits_expiry_idx").on(table.expiresAt),
+]);
+
 // ---------------------------------------------------------------------------
 // privacy jobs + archive manifest entries
 // ---------------------------------------------------------------------------
@@ -698,6 +711,7 @@ export const tables = {
   files,
   toolCalls,
   requestLog,
+  abuseRateLimits,
   foodEntries,
   drinks,
   activityStatus,

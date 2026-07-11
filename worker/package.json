@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:check": "node scripts/verify-migrations.mjs",
+    "deploy:check": "wrangler deploy --dry-run --outdir .wrangler/release-dry-run",
     "db:migrate:local": "wrangler d1 migrations apply bite_db --local",
     "db:migrate:remote": "wrangler d1 migrations apply bite_db --remote"
   },

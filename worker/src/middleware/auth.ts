@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import type { AppBindings, Env } from "../types";
+import { logOperationalError } from "../observability";
 
 /**
  * Firebase JWT verification middleware.
@@ -123,7 +124,7 @@ export function firebaseAuth(): MiddlewareHandler<AppBindings> {
       const verify = testVerifier ?? (await getAdmin(c.env)).verifyIdToken;
       decoded = await verify(idToken);
     } catch (err) {
-      console.error("[auth] verifyIdToken failed", err);
+      logOperationalError("warn", "auth_token_rejected", { requestId: c.get("requestId") }, err);
       return c.json({ error: "unauthorized" }, 401);
     }
     c.set("uid", decoded.uid);

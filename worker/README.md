@@ -49,6 +49,7 @@ wrangler secret put FILE_ENCRYPTION_MASTER_KEY      # `openssl rand -hex 32`
 wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
 wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate `openssl rand -hex 32`
 wrangler secret put PRIVACY_SUBJECT_HMAC_KEY          # independent `openssl rand -hex 32`
+wrangler secret put ABUSE_HMAC_KEY                    # another independent `openssl rand -hex 32`
 ```
 
 Set a non-secret key label in `wrangler.toml` (for example
@@ -140,3 +141,5 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 - The deletion receipt is intentionally retained without a raw Firebase UID after completion. Real Google revocation, Firebase deletion, historical Vectorize contents and large R2 prefixes remain staging release gates; local tests cannot certify those external systems.
 - Keep `LEGACY_FILE_VECTOR_AUDIT_COMPLETE="false"` until the deployed file-vector index has been audited or rebuilt after migration 0011. Account deletion returns `503 legacy_file_vector_audit_required` while this gate is closed.
 - The LLM router (`src/llm/router.ts`) maps `cheap`/`vision` flags to OpenRouter model ids; pass `model:` to override explicitly.
+- Request admission uses atomic D1 fixed-window counters. Subjects are HMAC-pseudonymized with `ABUSE_HMAC_KEY`; raw IP addresses and Firebase UIDs are never stored in the counter table. Public edge traffic is limited to 180 requests/minute per IP, authenticated traffic to 120/minute per user, and paid chat/file-upload/file-analysis/manual-sync operations to 20/minute per user. A counter failure returns `503` instead of silently bypassing the security boundary. Keep `ABUSE_RATE_LIMIT_ENABLED="true"` in every deployed environment.
+- Every response includes a server-generated `X-Request-ID`. Structured logs contain only that ID, method, normalized route template, status, low-cardinality outcome and latency. Never add request/query bodies, authorization values, email, raw IP, Firebase UID, health values, filenames, prompts or provider identifiers to edge logs.
