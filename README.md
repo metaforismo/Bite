@@ -19,6 +19,7 @@ The current product responds to user-initiated Coach turns and renders measured 
 * **Healthspan Trend foundation.** Reports source-specific activity, sleep, cardiorespiratory, autonomic and body-data eligibility with auditable baselines, freshness, coverage and exclusions. It deliberately emits no wearable-derived biological age, pace-of-aging number, composite score or unvalidated Recovery percentage.
 * **Source-aware health sync.** Apple Health uses anchored queries for sleep stages, heart/vitals, workouts and body measurements with immutable correction/deletion revisions. Google Health uses bounded raw-v4 pages for steps, heart rate, weight and body fat while retaining device/app provenance; civil-date-only metrics remain excluded until they can be represented without invented timestamps.
 * **Nutrition summaries and projections.** Descriptive macro summaries use logged food rows. Trend projections require at least seven actually logged days, omit missing days instead of converting them to zero, and expose raw R² fit quality. Journal-to-recovery correlations remain unavailable until paired canonical outcomes exist.
+* **Verifiable privacy lifecycle.** Local export covers all registered SwiftData models, photos, settings and widget state. Cloud export captures classified D1 records and encrypted files as checksum-verified entries. Account deletion is recently authenticated, resumable and fenced across Google authorization, Vectorize, R2, D1 and Firebase; it never claims completion early.
 * **Widgets and Live Activities.** Home Screen widgets for macros, hydration and energy, plus a workout Live Activity on the lock screen and Dynamic Island.
 
 ## How it works
@@ -32,7 +33,7 @@ The agent loop is tool based: the model never writes to the database directly. E
 
 Model routing goes through OpenRouter (`worker/src/llm/router.ts`), so the stack is provider agnostic. Defaults use OpenAI models: GPT 5.5 for reasoning, GPT 5.4 for vision and structured extraction, GPT 5.4 mini for fast cheap passes, and `text-embedding-3-small` for memory embeddings.
 
-A deeper walkthrough of the agent loop, memory, and the lab pipeline is in [`docs/architecture.md`](docs/architecture.md). The source-aware Apple Health + Google Health/Fitbit plan and the boundary between Phenotypic Age and wearable Healthspan Trend are documented in [`docs/healthspan-google-health.md`](docs/healthspan-google-health.md).
+A deeper walkthrough of the agent loop, memory, and the lab pipeline is in [`docs/architecture.md`](docs/architecture.md). The source-aware Apple Health + Google Health/Fitbit plan and the boundary between Phenotypic Age and wearable Healthspan Trend are documented in [`docs/healthspan-google-health.md`](docs/healthspan-google-health.md). Archive formats, erasure stages, retention, and staging gates are defined in [`docs/privacy-export-deletion.md`](docs/privacy-export-deletion.md).
 
 ## Repository layout
 

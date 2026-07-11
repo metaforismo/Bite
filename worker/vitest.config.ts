@@ -31,6 +31,8 @@ export default defineConfig({
           GOOGLE_HEALTH_CLIENT_SECRET: "test-google-health-client-secret",
           GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY:
             "1111111111111111111111111111111111111111111111111111111111111111",
+          PRIVACY_SUBJECT_HMAC_KEY:
+            "test-privacy-subject-hmac-key-32-bytes-minimum",
         },
       },
     }),

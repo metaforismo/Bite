@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { AppBindings } from "./types";
 import { firebaseAuth } from "./middleware/auth";
+import { privacyBarrier } from "./privacy/barrier";
 import { requestLogger } from "./middleware/log";
 import healthRoute from "./routes/health";
 import usersRoute from "./routes/users";
@@ -12,6 +13,8 @@ import v2Route from "./routes/v2";
 import healthObservationsRoute from "./routes/health-observations";
 import googleHealthSyncRoute from "./routes/google-health-sync";
 import healthTrendsRoute from "./routes/health-trends";
+import privacyRoute from "./routes/privacy";
+import { cleanupExpiredPrivacyExports, runDuePrivacyJobs } from "./privacy/runner";
 import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
 import {
   googleHealthAuthenticatedRoutes,
@@ -43,7 +46,7 @@ app.use(
       );
       return allowed.has(origin) ? origin : "";
     },
-    allowHeaders: ["Authorization", "Content-Type"],
+    allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     maxAge: 600,
   })
@@ -64,6 +67,7 @@ app.route("/", googleHealthCallbackRoutes);
 // Authenticated API surface.
 const v1 = new Hono<AppBindings>();
 v1.use("*", firebaseAuth());
+v1.use("*", privacyBarrier());
 v1.route("/", healthRoute);
 v1.route("/", usersRoute);
 v1.route("/", chatRoute);
@@ -74,6 +78,7 @@ v1.route("/", healthObservationsRoute);
 v1.route("/", googleHealthAuthenticatedRoutes);
 v1.route("/", googleHealthSyncRoute);
 v1.route("/", healthTrendsRoute);
+v1.route("/", privacyRoute);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.
@@ -88,12 +93,16 @@ export default {
   fetch: app.fetch,
   scheduled(controller: ScheduledController, env: AppBindings["Bindings"], ctx: ExecutionContext) {
     if (controller.cron === "* * * * *") {
-      ctx.waitUntil(runGoogleHealthSyncSweep(env).then(() => undefined));
+      ctx.waitUntil(Promise.all([
+        runGoogleHealthSyncSweep(env),
+        runDuePrivacyJobs(env),
+      ]).then(() => undefined));
       return;
     }
     ctx.waitUntil(Promise.all([
       cleanupExpiredGoogleHealthOauthAttempts(env),
       retryPendingGoogleHealthRevocations(env),
+      cleanupExpiredPrivacyExports(env),
     ]).then(() => undefined));
   },
 };

@@ -534,6 +534,78 @@ export const requestLog = sqliteTable("request_log", {
   createdAt: integer("created_at", { mode: "number" }).notNull(),
 });
 
+// ---------------------------------------------------------------------------
+// privacy jobs + archive manifest entries
+// ---------------------------------------------------------------------------
+export const privacyJobs = sqliteTable("privacy_jobs", {
+  id: text("id").primaryKey(),
+  // No FK: a deletion receipt remains retryable after the users row is gone.
+  firebaseUid: text("firebase_uid"),
+  subjectDigest: text("subject_digest").notNull(),
+  kind: text("kind").notNull(),
+  status: text("status").notNull(),
+  stage: text("stage").notNull(),
+  idempotencyKeyHash: text("idempotency_key_hash").notNull(),
+  cursorJSON: text("cursor_json"),
+  resultJSON: text("result_json"),
+  archiveManifestR2Key: text("archive_manifest_r2_key"),
+  archiveExpiresAt: integer("archive_expires_at", { mode: "number" }),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  requestedAt: integer("requested_at", { mode: "number" }).notNull(),
+  startedAt: integer("started_at", { mode: "number" }),
+  heartbeatAt: integer("heartbeat_at", { mode: "number" }),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "number" }),
+  nextAttemptAt: integer("next_attempt_at", { mode: "number" }),
+  emptySweepCount: integer("empty_sweep_count").notNull().default(0),
+  completedAt: integer("completed_at", { mode: "number" }),
+  errorCode: text("error_code"),
+}, (table) => [
+  uniqueIndex("privacy_job_idempotency_unique_idx").on(
+    table.subjectDigest, table.kind, table.idempotencyKeyHash
+  ),
+  index("privacy_job_dispatch_idx").on(
+    table.status, table.nextAttemptAt, table.leaseExpiresAt, table.requestedAt
+  ),
+  index("privacy_job_owner_idx").on(table.firebaseUid, table.requestedAt),
+  uniqueIndex("privacy_one_active_deletion_idx")
+    .on(table.firebaseUid)
+    .where(sql`${table.kind} = 'deletion' AND ${table.status} IN ('queued', 'running', 'retry')`),
+]);
+
+export const privacyArchiveEntries = sqliteTable("privacy_archive_entries", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => privacyJobs.id),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  kind: text("kind").notNull(),
+  logicalName: text("logical_name").notNull(),
+  sourceRef: text("source_ref"),
+  r2Key: text("r2_key").notNull(),
+  sha256: text("sha256").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  rowCount: integer("row_count"),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+}, (table) => [
+  uniqueIndex("privacy_archive_entry_name_unique_idx").on(table.jobId, table.logicalName),
+  index("privacy_archive_entry_owner_idx").on(table.firebaseUid, table.jobId),
+]);
+
+// Relational ownership ledger for records stored in external vector indexes.
+export const vectorIndexRecords = sqliteTable("vector_index_records", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  vectorId: text("vector_id").notNull().unique(),
+  namespace: text("namespace").notNull(),
+  sourceTable: text("source_table").notNull(),
+  sourceId: text("source_id").notNull(),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+}, (table) => [
+  index("vector_index_record_owner_idx").on(table.firebaseUid, table.namespace),
+  uniqueIndex("vector_index_record_source_unique_idx").on(
+    table.firebaseUid, table.namespace, table.sourceTable, table.sourceId
+  ),
+]);
+
 // Type exports for application use.
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -556,6 +628,12 @@ export type Schedule = typeof schedules.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
 export type ToolCall = typeof toolCalls.$inferSelect;
 export type RequestLog = typeof requestLog.$inferSelect;
+export type PrivacyJob = typeof privacyJobs.$inferSelect;
+export type NewPrivacyJob = typeof privacyJobs.$inferInsert;
+export type PrivacyArchiveEntry = typeof privacyArchiveEntries.$inferSelect;
+export type NewPrivacyArchiveEntry = typeof privacyArchiveEntries.$inferInsert;
+export type VectorIndexRecord = typeof vectorIndexRecords.$inferSelect;
+export type NewVectorIndexRecord = typeof vectorIndexRecords.$inferInsert;
 export type FoodEntry = typeof foodEntries.$inferSelect;
 export type NewFoodEntry = typeof foodEntries.$inferInsert;
 export type Drink = typeof drinks.$inferSelect;
@@ -581,6 +659,8 @@ export const tables = {
   healthObservations,
   googleHealthOauthAttempts,
   googleHealthConnections,
+  googleHealthSyncCheckpoints,
+  googleHealthSyncSeen,
   threads,
   messages,
   artifacts,
@@ -602,6 +682,10 @@ export const tables = {
   strengthSets,
   bioAgeSnapshots,
   journalTags,
+  weightEntries,
+  privacyJobs,
+  privacyArchiveEntries,
+  vectorIndexRecords,
 };
 
 // Allowed message roles. Kept here so application code can reference them

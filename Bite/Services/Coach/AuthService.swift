@@ -109,6 +109,47 @@ final class AuthService: AuthTokenProviding {
         #endif
     }
 
+    /// Refreshes Firebase `auth_time` without allowing account switching.
+    func reauthenticateWithApple(authorization: ASAuthorization) async throws {
+        #if canImport(FirebaseAuth)
+        guard FirebaseApp.app() != nil,
+              let user = Auth.auth().currentUser,
+              let rawNonce = AppleSignInNonce.shared.consume(),
+              let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let tokenData = credential.identityToken,
+              let idToken = String(data: tokenData, encoding: .utf8) else {
+            throw BiteAPIError.notAuthenticated
+        }
+        let originalUID = user.uid
+        let firebaseCredential = OAuthProvider.appleCredential(
+            withIDToken: idToken,
+            rawNonce: rawNonce,
+            fullName: nil
+        )
+        let result = try await user.reauthenticate(with: firebaseCredential)
+        guard result.user.uid == originalUID else { throw BiteAPIError.notAuthenticated }
+        _ = try await result.user.getIDTokenResult(forcingRefresh: true)
+        #else
+        throw BiteAPIError.authenticationUnavailable
+        #endif
+    }
+
+    func reauthenticateWithEmail(password: String) async throws {
+        #if canImport(FirebaseAuth)
+        guard FirebaseApp.app() != nil,
+              let user = Auth.auth().currentUser,
+              let email = user.email,
+              !password.isEmpty else { throw BiteAPIError.notAuthenticated }
+        let credential = EmailAuthProvider.credential(withEmail: email, password: password)
+        let originalUID = user.uid
+        let result = try await user.reauthenticate(with: credential)
+        guard result.user.uid == originalUID else { throw BiteAPIError.notAuthenticated }
+        _ = try await result.user.getIDTokenResult(forcingRefresh: true)
+        #else
+        throw BiteAPIError.authenticationUnavailable
+        #endif
+    }
+
     func signOut() throws {
         #if canImport(FirebaseAuth)
         if FirebaseApp.app() != nil { try Auth.auth().signOut() }

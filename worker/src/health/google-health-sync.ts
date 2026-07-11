@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { googleHealthConnections, googleHealthSyncCheckpoints } from "../db/schema";
 import type { Env } from "../types";
 import { GoogleConnectionUnavailableError } from "../oauth/google-health-token-store";
+import { hasActiveDeletion } from "../privacy/barrier";
 import {
   fetchGoogleHealthPage, GOOGLE_HEALTH_SYNC_DATA_TYPES, GoogleHealthApiError,
   type GoogleHealthSyncDataType,
@@ -38,6 +39,12 @@ export async function syncGoogleHealthDataType(
   dataType: GoogleHealthSyncDataType,
   options: { maxPages: number; backfillDays: number; rescanDays?: number; now?: number }
 ): Promise<GoogleHealthSyncResult> {
+  if (await hasActiveDeletion(env, uid)) {
+    return {
+      dataType, status: "blocked", pages: 0, accepted: 0,
+      duplicates: 0, deleted: 0, errorCode: "account_deletion_in_progress",
+    };
+  }
   const now = options.now ?? Date.now();
   const db = drizzle(env.DB);
   await db.insert(googleHealthSyncCheckpoints).values({
@@ -237,6 +244,7 @@ export async function runGoogleHealthSyncSweep(
   const results: GoogleHealthSyncResult[] = [];
   for (const job of due.results) {
     if (!GOOGLE_HEALTH_SYNC_DATA_TYPES.includes(job.dataType)) continue;
+    if (await hasActiveDeletion(env, job.firebaseUid)) continue;
     results.push(await syncGoogleHealthDataType(env, job.firebaseUid, job.dataType, {
       maxPages: 1, backfillDays: 42, now,
     }));

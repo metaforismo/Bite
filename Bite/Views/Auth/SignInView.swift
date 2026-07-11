@@ -42,6 +42,22 @@ struct SignInView: View {
                     .frame(height: 48)
                     .clipShape(Capsule())
 
+                    TextField("Email", text: $email)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Sign in with email") {
+                        Task { await handleEmail() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
+                    .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty || isWorking)
+
                 }
 
                 if let error {
@@ -63,6 +79,20 @@ struct SignInView: View {
     private func handleApple(result: Result<ASAuthorization, Error>) async {
         do {
             let session = try await AuthService.shared.signInWithApple(authorization: try result.get())
+            onSignedIn(session)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func handleEmail() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let session = try await AuthService.shared.signInWithEmail(
+                email.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password
+            )
             onSignedIn(session)
         } catch {
             self.error = error.localizedDescription

@@ -45,6 +45,7 @@ import { BITE_SYSTEM_PROMPT, activityStatusPreamble, memoriesPreamble, profilePr
 import { buildRegistry } from "../tools/registry";
 import type { ArtifactEmission, HealthSnapshot, ThinkingStepEmission } from "../tools/types";
 import { extractAndStoreMemories } from "../llm/memory";
+import { hasActiveDeletion } from "../privacy/barrier";
 
 const router = new Hono<AppBindings>();
 
@@ -312,6 +313,7 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
     });
 
     for (const pendingCall of calls) {
+      if (await hasActiveDeletion(env, uid)) return;
       const call = {
         id: pendingCall.id,
         function: { name: pendingCall.name, arguments: pendingCall.arguments || "{}" },
@@ -399,6 +401,10 @@ async function* run(args: RunArgs): AsyncGenerator<SSEEvent, void, unknown> {
       data: { message: "The coach hit a problem generating a reply. Please try again." },
     };
   }
+
+  // A deletion can be requested while an already-started model call is in
+  // flight. Re-check the global fence before any final persistence.
+  if (await hasActiveDeletion(env, uid)) return;
 
   // Persist final assistant message + any artifact rows.
   const assistantId = crypto.randomUUID();

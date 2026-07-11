@@ -79,6 +79,7 @@ wrangler secret put FIREBASE_PRIVATE_KEY              # paste the multi-line PEM
 wrangler secret put FILE_ENCRYPTION_MASTER_KEY        # 32-byte hex
 wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
 wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate 32-byte hex
+wrangler secret put PRIVACY_SUBJECT_HMAC_KEY            # independent random 32+ character secret
 pnpm db:migrate:remote
 pnpm deploy
 ```

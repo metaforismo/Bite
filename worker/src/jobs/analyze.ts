@@ -25,6 +25,7 @@ import { z } from "zod";
 import {
   decryptHealthFileObject,
 } from "../health-file-security";
+import { hasActiveDeletion } from "../privacy/barrier";
 
 const BiomarkerSchema = z.object({
   name: z.string(),
@@ -81,6 +82,10 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
   const { uid, fileId, r2Key, mimeType, env, db, llm, onThinking } = args;
   const labReportId = crypto.randomUUID();
   const now = Date.now();
+
+  if (await hasActiveDeletion(env, uid)) {
+    throw new Error("account_deletion_in_progress");
+  }
 
   await db.insert(labReports).values({
     id: labReportId,
@@ -216,6 +221,9 @@ export async function runLabAnalysis(args: RunArgs): Promise<RunResult> {
   onThinking?.("Identifying biomarkers", "done", "lab.identify");
 
   // 5. Persist.
+  if (await hasActiveDeletion(env, uid)) {
+    throw new Error("account_deletion_in_progress");
+  }
   onThinking?.("Saving biomarkers", "running", "lab.save");
   const specimenTakenAt = parseSpecimenDate(specimen.date, now);
   if (specimenTakenAt === null) {
