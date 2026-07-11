@@ -72,6 +72,7 @@ export const healthObservations = sqliteTable("health_observations", {
   missingReason: text("missing_reason"),
   deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
   qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"),
+  providerMetadataJSON: text("provider_metadata_json").notNull().default("{}"),
   payloadDigest: text("payload_digest").notNull(),
 }, (table) => [
   uniqueIndex("health_observation_revision_unique").on(
@@ -97,6 +98,7 @@ export const healthCivilObservations = sqliteTable("health_civil_observations", 
   syncedAt: integer("synced_at", { mode: "number" }).notNull(), ingestedAt: integer("ingested_at", { mode: "number" }).notNull(),
   missingReason: text("missing_reason"), deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
   qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"), payloadDigest: text("payload_digest").notNull(),
+  providerMetadataJSON: text("provider_metadata_json").notNull().default("{}"),
 }, (table) => [
   uniqueIndex("health_civil_observation_revision_unique").on(table.firebaseUid, table.provider, table.externalId, table.providerField, table.revision),
   index("health_civil_observation_metric_date_idx").on(table.firebaseUid, table.metric, table.civilDate),

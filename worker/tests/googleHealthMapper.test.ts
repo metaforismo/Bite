@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mapGoogleHealthCivilDataPoint, mapGoogleHealthDataPoint } from "../src/health/google-health-mapper";
-import { buildGoogleHealthListUrl } from "../src/health/google-health-api";
+import { buildGoogleHealthListUrl, GOOGLE_HEALTH_SYNC_DATA_TYPES } from "../src/health/google-health-api";
 
 const source = {
   recordingMethod: "PASSIVELY_MEASURED",
@@ -10,20 +10,43 @@ const source = {
 };
 
 describe("Google Health v4 raw mapping", () => {
+  it("uses the official lower-camel JSON filter path for every sync type", () => {
+    const fields: Record<(typeof GOOGLE_HEALTH_SYNC_DATA_TYPES)[number], string> = {
+      steps: "steps.interval.startTime", "heart-rate": "heartRate.sampleTime.physicalTime",
+      weight: "weight.sampleTime.physicalTime", "body-fat": "bodyFat.sampleTime.physicalTime",
+      sleep: "sleep.interval.civilEndTime", "daily-resting-heart-rate": "dailyRestingHeartRate.date",
+      "daily-heart-rate-variability": "dailyHeartRateVariability.date", "heart-rate-variability": "heartRateVariability.sampleTime.physicalTime",
+      "oxygen-saturation": "oxygenSaturation.sampleTime.physicalTime", "daily-oxygen-saturation": "dailyOxygenSaturation.date",
+      "respiratory-rate-sleep-summary": "respiratoryRateSleepSummary.sampleTime.physicalTime",
+      "daily-respiratory-rate": "dailyRespiratoryRate.date", "daily-sleep-temperature-derivations": "dailySleepTemperatureDerivations.date",
+      "run-vo2-max": "runVo2Max.sampleTime.physicalTime", "vo2-max": "vo2Max.sampleTime.physicalTime",
+      "daily-vo2-max": "dailyVo2Max.date", "core-body-temperature": "coreBodyTemperature.sampleTime.physicalTime",
+    };
+    const start = Date.parse("2026-07-01T00:00:00Z"), end = Date.parse("2026-07-02T00:00:00Z");
+    for (const dataType of GOOGLE_HEALTH_SYNC_DATA_TYPES) {
+      const filter = new URL(buildGoogleHealthListUrl({ dataType, windowStartAt: start, windowEndAt: end, pageToken: null })).searchParams.get("filter");
+      const expectedStart = dataType === "sleep" ? "2026-06-30T12:00:00" : dataType.startsWith("daily-") ? "2026-07-01" : "2026-07-01T00:00:00.000Z";
+      const expectedEnd = dataType === "sleep" ? "2026-07-02T14:00:00" : dataType.startsWith("daily-") ? "2026-07-02" : "2026-07-02T00:00:00.000Z";
+      expect(filter, dataType).toBe(`${fields[dataType]} >= "${expectedStart}" AND ${fields[dataType]} < "${expectedEnd}"`);
+    }
+  });
   it("uses Google's civil sleep/date filters without serializing a physical Z instant", () => {
     const sleep = new URL(buildGoogleHealthListUrl({ dataType: "sleep", windowStartAt: Date.parse("2026-07-01T00:00:00Z"),
       windowEndAt: Date.parse("2026-07-02T00:00:00Z"), pageToken: null }));
-    expect(sleep.searchParams.get("filter")).toBe('sleep.interval.civil_end_time >= "2026-06-30T12:00:00" AND sleep.interval.civil_end_time < "2026-07-02T14:00:00"');
+    expect(sleep.searchParams.get("filter")).toBe('sleep.interval.civilEndTime >= "2026-06-30T12:00:00" AND sleep.interval.civilEndTime < "2026-07-02T14:00:00"');
     const daily = new URL(buildGoogleHealthListUrl({ dataType: "daily-resting-heart-rate", windowStartAt: Date.parse("2026-07-01T00:00:00Z"),
       windowEndAt: Date.parse("2026-07-02T00:00:00Z"), pageToken: null }));
-    expect(daily.searchParams.get("filter")).toBe('daily_resting_heart_rate.date >= "2026-07-01" AND daily_resting_heart_rate.date < "2026-07-02"');
+    expect(daily.searchParams.get("filter")).toBe('dailyRestingHeartRate.date >= "2026-07-01" AND dailyRestingHeartRate.date < "2026-07-02"');
+    const partialDay = new URL(buildGoogleHealthListUrl({ dataType: "daily-oxygen-saturation", windowStartAt: Date.parse("2026-07-01T00:00:00Z"),
+      windowEndAt: Date.parse("2026-07-02T12:00:00Z"), pageToken: null }));
+    expect(partialDay.searchParams.get("filter")).toContain('dailyOxygenSaturation.date < "2026-07-03"');
   });
 
   it("widens sleep civil bounds across UTC-12, UTC+14 and DST boundaries", () => {
     const url = new URL(buildGoogleHealthListUrl({ dataType: "sleep",
       windowStartAt: Date.parse("2026-03-29T00:30:00Z"), windowEndAt: Date.parse("2026-03-30T00:30:00Z"), pageToken: null }));
     expect(url.searchParams.get("filter")).toBe(
-      'sleep.interval.civil_end_time >= "2026-03-28T12:30:00" AND sleep.interval.civil_end_time < "2026-03-30T14:30:00"'
+      'sleep.interval.civilEndTime >= "2026-03-28T12:30:00" AND sleep.interval.civilEndTime < "2026-03-30T14:30:00"'
     );
   });
   it("preserves Fitbit provenance and accepts an explicit true-zero step interval", async () => {
@@ -171,5 +194,89 @@ describe("Google Health v4 raw mapping", () => {
     }, Date.parse("2026-07-10T00:00:00Z"));
     expect(fact).toMatchObject({ metric: "resting_heart_rate", value: 51, civilDate: "2026-07-09",
       measurementProtocol: "google_daily_rhr_with_sleep", physiologicalContext: "sleep" });
+  });
+
+  it("keeps intraday RMSSD and SDNN as distinct canonical series", async () => {
+    const facts = await mapGoogleHealthDataPoint("heart-rate-variability", { dataSource: source, heartRateVariability: {
+      sampleTime: { physicalTime: "2026-07-09T03:00:00Z", utcOffset: "7200s" },
+      rootMeanSquareOfSuccessiveDifferencesMilliseconds: 43.2, standardDeviationMilliseconds: 51.1,
+    } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(facts.map(({ metric, measurementProtocol }) => [metric, measurementProtocol])).toEqual([
+      ["hrv_rmssd", "google_intraday_rmssd"], ["hrv_sdnn", "google_intraday_sdnn"],
+    ]);
+  });
+
+  it("maps SpO2 and preserves daily confidence bounds as metadata, not extrema", async () => {
+    const [sample] = await mapGoogleHealthDataPoint("oxygen-saturation", { dataSource: source, oxygenSaturation: {
+      sampleTime: { physicalTime: "2026-07-09T03:00:00Z", utcOffset: "7200s" }, percentage: 97.1,
+    } }, Date.parse("2026-07-10T00:00:00Z"));
+    const [daily] = await mapGoogleHealthCivilDataPoint("daily-oxygen-saturation", { dataSource: source, dailyOxygenSaturation: {
+      date: { year: 2026, month: 7, day: 9 }, averagePercentage: 96, lowerBoundPercentage: 94, upperBoundPercentage: 98,
+    } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(sample).toMatchObject({ metric: "spo2", statistic: "sample", measurementProtocol: "google_instantaneous_spo2" });
+    expect(daily).toMatchObject({ metric: "spo2", statistic: "average", measurementProtocol: "google_daily_sleep_spo2_average",
+      providerMetadata: { lowerConfidenceBoundPercentage: 94, upperConfidenceBoundPercentage: 98 } });
+  });
+
+  it("rejects contradictory physiological metadata while optional metadata may be absent", async () => {
+    const synced = Date.parse("2026-07-10T00:00:00Z"), date = { year: 2026, month: 7, day: 9 };
+    await expect(mapGoogleHealthCivilDataPoint("daily-oxygen-saturation", { dataSource: source, dailyOxygenSaturation: {
+      date, averagePercentage: 96, lowerBoundPercentage: 98, upperBoundPercentage: 99,
+    } }, synced)).rejects.toMatchObject({ code: "invalid_daily_oxygen_saturation_semantics" });
+    await expect(mapGoogleHealthCivilDataPoint("daily-oxygen-saturation", { dataSource: source, dailyOxygenSaturation: {
+      date, averagePercentage: 96, lowerBoundPercentage: 94, upperBoundPercentage: 98, standardDeviationPercentage: -0.1,
+    } }, synced)).rejects.toMatchObject({ code: "invalid_daily_oxygen_saturation_semantics" });
+    const [valid] = await mapGoogleHealthDataPoint("respiratory-rate-sleep-summary", { dataSource: source, respiratoryRateSleepSummary: {
+      sampleTime: { physicalTime: "2026-07-09T06:00:00Z", utcOffset: "7200s" }, fullSleepStats: { breathsPerMinute: 15 },
+    } }, synced);
+    expect(valid.providerMetadata).toEqual({ standardDeviation: null, signalToNoise: null });
+    await expect(mapGoogleHealthDataPoint("respiratory-rate-sleep-summary", { dataSource: source, respiratoryRateSleepSummary: {
+      sampleTime: { physicalTime: "2026-07-09T06:00:00Z", utcOffset: "7200s" }, fullSleepStats: { breathsPerMinute: 15, signalToNoise: -1 },
+    } }, synced)).rejects.toMatchObject({ code: "invalid_respiratory_rate_sleep_summary" });
+    await expect(mapGoogleHealthCivilDataPoint("daily-vo2-max", { dataSource: source, dailyVo2Max: {
+      date, vo2Max: 46, vo2MaxCovariance: -1,
+    } }, synced)).rejects.toMatchObject({ code: "invalid_daily_vo2_max_semantics" });
+  });
+
+  it("preserves sleep-stage respiratory protocols and signal quality metadata", async () => {
+    const facts = await mapGoogleHealthDataPoint("respiratory-rate-sleep-summary", { dataSource: source, respiratoryRateSleepSummary: {
+      sampleTime: { physicalTime: "2026-07-09T06:00:00Z", utcOffset: "7200s" },
+      fullSleepStats: { breathsPerMinute: 15.2, standardDeviation: 1.1, signalToNoise: 8 },
+      deepSleepStats: { breathsPerMinute: 14.8 }, remSleepStats: { breathsPerMinute: 16.1 },
+    } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(facts.map((v) => v.measurementProtocol)).toEqual([
+      "google_sleep_respiratory_rate_full", "google_sleep_respiratory_rate_deep", "google_sleep_respiratory_rate_rem",
+    ]);
+    expect(facts[0].providerMetadata).toEqual({ standardDeviation: 1.1, signalToNoise: 8 });
+  });
+
+  it("emits only a baseline-relative sleep temperature delta", async () => {
+    const [fact] = await mapGoogleHealthCivilDataPoint("daily-sleep-temperature-derivations", { dataSource: source,
+      dailySleepTemperatureDerivations: { date: { year: 2026, month: 7, day: 9 }, nightlyTemperatureCelsius: 33.4,
+        baselineTemperatureCelsius: 33.0, relativeNightlyStddev30dCelsius: 0.2 } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(fact).toMatchObject({ metric: "skin_temperature_delta", unit: "celsius_delta",
+      measurementProtocol: "google_nightly_skin_temperature_minus_30d_median_baseline" });
+    expect(fact.value).toBeCloseTo(0.4);
+    await expect(mapGoogleHealthCivilDataPoint("daily-sleep-temperature-derivations", { dataSource: source,
+      dailySleepTemperatureDerivations: { date: { year: 2026, month: 7, day: 9 }, nightlyTemperatureCelsius: 33.4 } },
+    Date.parse("2026-07-10T00:00:00Z"))).rejects.toMatchObject({ code: "sleep_temperature_missing_baseline" });
+  });
+
+  it("keeps measured, method-tagged and provider-estimated VO2 facts explicit", async () => {
+    const time = { physicalTime: "2026-07-09T06:00:00Z", utcOffset: "7200s" };
+    const [run] = await mapGoogleHealthDataPoint("run-vo2-max", { dataSource: source, runVo2Max: { sampleTime: time, runVo2Max: 48 } }, Date.parse("2026-07-10T00:00:00Z"));
+    const [method] = await mapGoogleHealthDataPoint("vo2-max", { dataSource: source, vo2Max: { sampleTime: time, vo2Max: 47, measurementMethod: "GOOGLE_DEMOGRAPHIC" } }, Date.parse("2026-07-10T00:00:00Z"));
+    const [daily] = await mapGoogleHealthCivilDataPoint("daily-vo2-max", { dataSource: source, dailyVo2Max: { date: { year: 2026, month: 7, day: 9 }, vo2Max: 46, estimated: true } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(run.measurementProtocol).toBe("google_run_vo2_max");
+    expect(method).toMatchObject({ measurementProtocol: "google_vo2_max_google_demographic", providerMetadata: { measurementMethod: "GOOGLE_DEMOGRAPHIC" } });
+    expect(daily).toMatchObject({ measurementProtocol: "google_daily_vo2_max", qualityFlags: ["provider_estimated"], providerMetadata: { providerEstimated: true } });
+  });
+
+  it("never aliases absolute core temperature to a wearable delta", async () => {
+    const [fact] = await mapGoogleHealthDataPoint("core-body-temperature", { dataSource: source, coreBodyTemperature: {
+      sampleTime: { physicalTime: "2026-07-09T06:00:00Z", utcOffset: "7200s" }, temperatureCelsius: 37.1, measurementLocation: "MOUTH",
+    } }, Date.parse("2026-07-10T00:00:00Z"));
+    expect(fact).toMatchObject({ metric: "core_body_temperature", unit: "celsius", value: 37.1,
+      measurementProtocol: "google_core_body_temperature_mouth", providerMetadata: { measurementLocation: "MOUTH" } });
   });
 });

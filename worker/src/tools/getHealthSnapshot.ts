@@ -22,6 +22,10 @@ export const SnapshotShape = z
     activeEnergyKcal: z.number().optional(),
     steps: z.number().optional(),
     respiratoryRate: z.number().optional(),
+    oxygenSaturationPercent: z.number().optional(),
+    skinTemperatureDeltaCelsius: z.number().optional(),
+    coreBodyTemperatureCelsius: z.number().optional(),
+    vo2MaxMlKgMin: z.number().optional(),
     sleepCoreMinutes: z.number().optional(),
     sleepDeepMinutes: z.number().optional(),
     sleepRemMinutes: z.number().optional(),
@@ -29,6 +33,9 @@ export const SnapshotShape = z
     rhrBaseline60d: z.number().optional(),
     capturedAt: z.string().optional(),
     missing: z.array(z.string()).optional(),
+    sourceDetails: z.array(z.object({ metric: z.string(), provider: z.string(), sourceFamily: z.string(),
+      deviceModel: z.string().nullable(), measurementProtocol: z.string(), physiologicalContext: z.string(),
+      qualityFlags: z.array(z.string()) })).optional(),
   })
   .passthrough();
 
@@ -44,7 +51,7 @@ export const getHealthSnapshotTool = defineTool({
     "otherwise use Bite's unified, revision-aware Apple/Google presentation, which fails closed " +
     "on unresolved provider or source-lineage conflicts. It can include resting heart " +
     "rate (rhr), 7-day HRV (hrv), last night's sleepHours plus stage minutes (sleepCoreMinutes, " +
-    "sleepDeepMinutes, sleepRemMinutes), respiratoryRate, today's steps and activeEnergyKcal, " +
+    "sleepDeepMinutes, sleepRemMinutes), respiratoryRate, oxygen saturation, source-distinct temperature, VO2 max, today's steps and activeEnergyKcal, " +
     "latest weightKg/heightCm, 60-day personal baselines (hrvBaseline60d, rhrBaseline60d), and " +
     "capturedAt. Fields listed in `missing` are unavailable — acknowledge gaps, never invent " +
     "values. Use this before recommending intensity, computing TDEE, or interpreting recovery.",
@@ -71,10 +78,16 @@ export const getHealthSnapshotTool = defineTool({
         const snapshot = SnapshotShape.parse({
           rhr: value("resting_heart_rate"), hrv: value("hrv_sdnn") ?? value("hrv_rmssd"), steps: value("steps"),
           activeEnergyKcal: value("active_energy"), weightKg: value("weight"), respiratoryRate: value("respiratory_rate"),
+          oxygenSaturationPercent: value("spo2"), skinTemperatureDeltaCelsius: value("skin_temperature_delta"),
+          coreBodyTemperatureCelsius: value("core_body_temperature"), vo2MaxMlKgMin: value("vo2_max"),
           sleepCoreMinutes: sleepCore, sleepDeepMinutes: sleepDeep, sleepRemMinutes: sleepRem,
           sleepHours: [sleepCore, sleepDeep, sleepRem].every((item) => item === undefined) ? undefined : ((sleepCore ?? 0) + (sleepDeep ?? 0) + (sleepRem ?? 0)) / 60,
           ...(latestPhysicalCapture > 0 ? { capturedAt: new Date(latestPhysicalCapture).toISOString() } : {}),
           missing: unified.metrics.filter((metric) => metric.status !== "available").map((metric) => metric.metric),
+          sourceDetails: available.map((item) => ({ metric: item.metric, provider: item.selectedSource!.provider,
+            sourceFamily: item.selectedSource!.sourceFamily, deviceModel: item.selectedSource!.deviceModel,
+            measurementProtocol: item.selectedSource!.measurementProtocol, physiologicalContext: item.selectedSource!.physiologicalContext,
+            qualityFlags: item.selectedSource!.qualityFlags })),
           sourcePresentationSchemaVersion: 1,
         });
         return { available: available.length > 0, snapshot };

@@ -12,6 +12,13 @@ const providerFieldsByType: Record<GoogleHealthSyncDataType, string[]> = {
   sleep: ["sleep.summary.minutesAsleep", "sleep.stages.awake", "sleep.stages.light", "sleep.stages.deep", "sleep.stages.rem", "sleep.stages.asleep", "sleep.stages.restless"],
   "daily-resting-heart-rate": [],
   "daily-heart-rate-variability": [],
+  "heart-rate-variability": ["heartRateVariability.rootMeanSquareOfSuccessiveDifferencesMilliseconds", "heartRateVariability.standardDeviationMilliseconds"],
+  "oxygen-saturation": ["oxygenSaturation.percentage"],
+  "daily-oxygen-saturation": [],
+  "respiratory-rate-sleep-summary": ["respiratoryRateSleepSummary.fullSleepStats.breathsPerMinute", "respiratoryRateSleepSummary.deepSleepStats.breathsPerMinute", "respiratoryRateSleepSummary.lightSleepStats.breathsPerMinute", "respiratoryRateSleepSummary.remSleepStats.breathsPerMinute"],
+  "daily-respiratory-rate": [], "daily-sleep-temperature-derivations": [],
+  "run-vo2-max": ["runVo2Max.runVo2Max"], "vo2-max": ["vo2Max.vo2Max"], "daily-vo2-max": [],
+  "core-body-temperature": ["coreBodyTemperature.temperatureCelsius"],
 };
 
 export interface GoogleObservationWriteResult {
@@ -240,10 +247,10 @@ async function insertFencedObservations(
         physical_start_at, physical_end_at, provider_session_end_at, time_zone_start_id, time_zone_end_id,
         local_offset_start_minutes, local_offset_end_minutes, civil_date, captured_at,
         synced_at, ingested_at, sample_count, expected_sample_count, missing_reason,
-        deleted, quality_flags_json, payload_digest
+        deleted, quality_flags_json, provider_metadata_json, payload_digest
       )
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE EXISTS (
         SELECT 1 FROM google_health_connections
         WHERE firebase_uid = ? AND status = 'connected'
@@ -260,7 +267,7 @@ async function insertFencedObservations(
       row.physicalStartAt, row.physicalEndAt, row.providerSessionEndAt, row.timeZoneStartId, row.timeZoneEndId,
       row.localOffsetStartMinutes, row.localOffsetEndMinutes, row.civilDate, row.capturedAt,
       row.syncedAt, row.ingestedAt, row.sampleCount, row.expectedSampleCount, row.missingReason,
-      row.deleted ? 1 : 0, row.qualityFlagsJSON, row.payloadDigest,
+      row.deleted ? 1 : 0, row.qualityFlagsJSON, row.providerMetadataJSON, row.payloadDigest,
       uid, uid, fence.dataType, fence.scanId, fence.leaseOwner
     );
   });
@@ -318,6 +325,7 @@ function rowToObservation(row: typeof healthObservations.$inferSelect, syncedAt:
     civilDate: row.civilDate, capturedAt: row.capturedAt, syncedAt,
     sampleCount: row.sampleCount, expectedSampleCount: row.expectedSampleCount,
     missingReason: "deleted", deleted: true, qualityFlags,
+    providerMetadata: parseProviderMetadata(row.providerMetadataJSON),
   };
 }
 
@@ -328,6 +336,11 @@ function parseQualityFlags(raw: string): HealthObservationInput["qualityFlags"] 
   } catch {
     return [];
   }
+}
+
+function parseProviderMetadata(raw: string): HealthObservationInput["providerMetadata"] {
+  try { const value = JSON.parse(raw); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+  catch { return {}; }
 }
 
 function chainKey(externalId: string, providerField: string): string {
@@ -360,7 +373,7 @@ function observationRow(uid: string, value: HealthObservationInput, ingestedAt: 
     syncedAt: value.syncedAt, ingestedAt,
     sampleCount: value.sampleCount, expectedSampleCount: value.expectedSampleCount,
     missingReason: value.missingReason, deleted: value.deleted,
-    qualityFlagsJSON: JSON.stringify(value.qualityFlags), payloadDigest: digest,
+    qualityFlagsJSON: JSON.stringify(value.qualityFlags), providerMetadataJSON: JSON.stringify(value.providerMetadata), payloadDigest: digest,
   };
 }
 

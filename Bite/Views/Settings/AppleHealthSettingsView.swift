@@ -71,7 +71,7 @@ struct AppleHealthSettingsView: View {
                     }
 
                     Label {
-                        Text("Temperature is not uploaded yet: Apple exposes absolute temperature, while Bite's source-aware API currently accepts a baseline-relative delta. Bite will not invent that conversion.")
+                        Text("Apple body and basal temperature are synced as absolute Celsius measurements. Fitbit skin-temperature change remains a distinct baseline-relative signal; Bite never converts one into the other.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } icon: {

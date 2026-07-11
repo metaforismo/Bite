@@ -34,6 +34,10 @@ export interface HealthSnapshot {
   activeEnergyKcal?: number; // today's active energy
   steps?: number; // today's steps
   respiratoryRate?: number; // breaths/min, last night
+  oxygenSaturationPercent?: number;
+  skinTemperatureDeltaCelsius?: number;
+  coreBodyTemperatureCelsius?: number;
+  vo2MaxMlKgMin?: number;
   sleepCoreMinutes?: number; // last night's core sleep
   sleepDeepMinutes?: number; // last night's deep sleep
   sleepRemMinutes?: number; // last night's REM sleep

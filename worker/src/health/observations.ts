@@ -6,6 +6,8 @@ export const HEALTH_METRICS = [
   "respiratory_rate", "spo2", "skin_temperature_delta", "vo2_max",
   "sleep_core", "sleep_deep", "sleep_rem", "sleep_awake",
   "workout_duration", "weight", "body_fat",
+  "core_body_temperature",
+  "body_temperature", "basal_body_temperature",
 ] as const;
 
 export const MISSING_REASONS = [
@@ -33,6 +35,8 @@ const unitsByMetric: Record<(typeof HEALTH_METRICS)[number], string[]> = {
   workout_duration: ["min"],
   weight: ["kg"],
   body_fat: ["percent"],
+  core_body_temperature: ["celsius"],
+  body_temperature: ["celsius"], basal_body_temperature: ["celsius"],
 };
 
 const plausibleBounds: Partial<Record<(typeof HEALTH_METRICS)[number], [number, number]>> = {
@@ -43,6 +47,8 @@ const plausibleBounds: Partial<Record<(typeof HEALTH_METRICS)[number], [number, 
   sleep_core: [0, 1_500], sleep_deep: [0, 1_500], sleep_rem: [0, 1_500],
   sleep_awake: [0, 1_500], workout_duration: [0, 1_500], weight: [1, 500],
   body_fat: [0, 100],
+  core_body_temperature: [20, 50],
+  body_temperature: [20, 50], basal_body_temperature: [20, 50],
 };
 
 export const HealthObservationInputSchema = z.object({
@@ -81,7 +87,10 @@ export const HealthObservationInputSchema = z.object({
   qualityFlags: z.array(z.enum([
     "partial_coverage", "off_wrist", "manual_entry", "provider_reconciled",
     "timezone_transition", "device_transition", "outlier", "source_conflict",
+    "provider_estimated",
   ])).max(16).default([]),
+  providerMetadata: z.record(z.union([z.string().max(160), z.number().finite(), z.boolean(), z.null()]))
+    .refine((value) => Object.keys(value).length <= 24, "too_many_provider_metadata_fields").default({}),
 }).strict().superRefine((value, ctx) => {
   if (value.physicalEndAt < value.physicalStartAt) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["physicalEndAt"], message: "must_not_precede_start" });

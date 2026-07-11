@@ -58,7 +58,7 @@ The Google token key is intentionally separate from
 separation and authenticated context for the user, secret type, key version,
 and authorization attempt or connection.
 
-Apply `0008_google_health_oauth.sql` and `0009_google_health_sync.sql`, then deploy. The Worker refuses placeholder
+Apply all migrations through `0016_google_health_physiology_metadata.sql`, then deploy. The Worker refuses placeholder
 client IDs, non-HTTPS callbacks, callback path changes, URL credentials, custom
 ports, or an unexpected iOS callback scheme.
 

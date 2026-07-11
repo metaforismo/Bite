@@ -224,7 +224,7 @@ struct CoachView: View {
                 .foregroundStyle(.biteInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-            UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 3) {
+            UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 3, ordering: .physiology) {
                 Task { await unifiedHealth.load() }
             }
             .accessibilityIdentifier("coach.unifiedHealth")

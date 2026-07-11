@@ -41,7 +41,7 @@ struct BiologyView: View {
                     BiologicalAgeCard(onRefresh: refreshBioAge)
                         .askCoachContext("Explain my clinical Phenotypic Age result, its required inputs, and its limits.")
                     systemsMonitor
-                    UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 6) {
+                    UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 8, ordering: .physiology) {
                         Task { await unifiedHealth.load() }
                     }
                     .accessibilityIdentifier("biology.unifiedHealth")
