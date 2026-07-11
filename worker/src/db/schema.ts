@@ -153,6 +153,28 @@ export const googleHealthDeviceCaches = sqliteTable("google_health_device_caches
   expiresAt: integer("expires_at", { mode: "number" }).notNull(),
 });
 
+export const googleHealthWebhookInbox = sqliteTable("google_health_webhook_inbox", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  deliveryDigest: text("delivery_digest").notNull().unique(),
+  subscriptionNameDigest: text("subscription_name_digest").notNull(),
+  dataType: text("data_type").notNull(),
+  operation: text("operation").notNull(),
+  windowStartAt: integer("window_start_at", { mode: "number" }),
+  windowEndAt: integer("window_end_at", { mode: "number" }),
+  status: text("status").notNull().default("pending"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  nextAttemptAt: integer("next_attempt_at", { mode: "number" }).notNull(),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "number" }),
+  receivedAt: integer("received_at", { mode: "number" }).notNull(),
+  completedAt: integer("completed_at", { mode: "number" }),
+  errorCode: text("error_code"),
+}, (table) => [
+  index("google_health_webhook_due_idx").on(table.status, table.nextAttemptAt, table.leaseExpiresAt, table.receivedAt),
+  index("google_health_webhook_owner_idx").on(table.firebaseUid, table.receivedAt),
+]);
+
 // Durable, resumable fixed-window scans of Google Health v4 raw data. A page
 // token is only valid for the exact same query, so the window bounds remain
 // pinned until the final page has been persisted and reconciled.
@@ -721,6 +743,7 @@ export const tables = {
   healthCivilObservations,
   googleHealthOauthAttempts,
   googleHealthConnections,
+  googleHealthWebhookInbox,
   googleHealthDeviceCaches,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,

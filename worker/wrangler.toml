@@ -43,6 +43,9 @@ ABUSE_RATE_LIMIT_ENABLED = "true"
 #   GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY  (separate 32-byte hex)
 #   PRIVACY_SUBJECT_HMAC_KEY            (independent random secret, 32+ chars)
 #   ABUSE_HMAC_KEY                      (different independent random secret, 32+ chars)
+#   GOOGLE_HEALTH_WEBHOOK_AUTHORIZATION (full random Authorization header value)
+# Optional only during subscriber-secret rotation:
+#   GOOGLE_HEALTH_WEBHOOK_PREVIOUS_AUTHORIZATION
 # Optional rotation values:
 #   FILE_ENCRYPTION_KEY_ID              (non-secret var, e.g. "2026-07")
 #   FILE_ENCRYPTION_PREVIOUS_KEY_ID     (non-secret var during migration)

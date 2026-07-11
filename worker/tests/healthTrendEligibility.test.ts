@@ -34,6 +34,18 @@ function fact(overrides: Partial<DailyHealthFact> = {}): DailyHealthFact {
 }
 
 describe("health trend data-quality eligibility", () => {
+  it("keeps weighted zone credit, elapsed zone time, and activity classification in separate series", async () => {
+    const shared = { civilDate: "2026-07-01", latestCapturedAt: Date.parse("2026-07-01T12:00:00Z") };
+    const result = await buildHealthTrendEligibility([
+      fact({ ...shared, metric: "active_zone_minutes", measurementProtocol: "google_active_zone_minutes_cardio", statistic: "sum", unit: "min", value: 20 }),
+      fact({ ...shared, metric: "time_in_heart_rate_zone", measurementProtocol: "google_time_in_hr_zone_cardio", statistic: "duration", unit: "min", value: 10 }),
+      fact({ ...shared, metric: "activity_level_duration", measurementProtocol: "google_activity_level_very_active", statistic: "duration", unit: "min", value: 10 }),
+    ], Date.parse("2026-07-02T00:00:00Z"));
+    const activity = result.domains.find((domain) => domain.domain === "activity")!;
+    expect(activity.series.map((series) => series.metric).sort()).toEqual(["active_zone_minutes", "activity_level_duration", "time_in_heart_rate_zone"]);
+    expect(activity.series.map((series) => series.latestValue).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([10, 10, 20]);
+    expect(activity.sourceSelectionRequired).toBe(false);
+  });
   it("preserves a true zero and reports early calibration without inventing a score", async () => {
     const now = Date.parse("2026-07-01T00:00:00Z");
     const start = now - 42 * 86_400_000;

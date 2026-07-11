@@ -22,7 +22,7 @@ export async function persistGoogleCivilObservations(database: D1Database, uid: 
         value.recordingMethod, value.providerField, value.measurementProtocol, value.physiologicalContext, value.providerAlgorithmVersion, JSON.stringify(value.providerMetadata),
         value.externalId, revision, value.metric, value.statistic, value.value, value.unit, value.civilDate, value.syncedAt, now,
         value.missingReason, value.deleted ? 1 : 0, JSON.stringify(value.qualityFlags), digest,
-        uid, uid, fence.dataType, fence.scanId, fence.leaseOwner).run();
+        uid, uid, fence.checkpointDataType ?? fence.dataType, fence.scanId, fence.leaseOwner).run();
     if ((result.meta.changes ?? 0) === 0) throw new GoogleSyncFenceLostError();
     accepted += 1;
   }

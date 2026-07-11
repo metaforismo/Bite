@@ -52,6 +52,25 @@ Each type retains its documented filter field, physical or civil-time semantics,
 immutable correction revisions and deletion tombstones. A malformed point is quarantined without converting absence
 into deletion.
 
+Activity ingestion also includes reconciled active-energy intervals, activity-level-specific active minutes,
+worn sedentary periods, activity-level intervals, distance, elevation gain, active-zone minutes, time in heart-rate
+zones, swim strokes, and exercise sessions. Exercise keeps the provider's unknown/future exercise type verbatim,
+stores elapsed and pause-excluding active duration separately, and retains summary calories/steps only as provenance
+metadata. Those session summaries are never added to the canonical interval totals, preventing double counting.
+Google limits exercise and sleep list pages to 25 records; Bite enforces that limit while continuing from the provider
+page token.
+
+Activity quantities remain semantically separate: `active_zone_minutes` is Fitbit's intensity-weighted credit,
+`time_in_heart_rate_zone` is elapsed time in a named zone, `active_minutes` is the provider's aggregate by intensity,
+and `activity_level_duration` is the duration of a classified activity-level interval. Unknown future classifications
+retain their provider value in protocol metadata; explicit `UNSPECIFIED` values are quarantined rather than guessed.
+Sleep and exercise are admitted to a pinned sync window by their physical session end (`start <= end < endExclusive`),
+after the wider civil-time API query, so timezone offsets cannot leak adjacent sessions into the scan.
+
+The list sync intentionally does not synthesize floors, total calories, or calories-in-heart-rate-zone: those are
+rollup-only products and require a separate rollup checkpoint/reconciliation contract. Until that pipeline exists,
+the capability matrix reports them as unsupported rather than deriving or double-counting them from raw intervals.
+
 Temperature semantics are intentionally non-interchangeable: `skin_temperature_delta` is only the nightly skin
 temperature minus Google's documented rolling 30-day median baseline, while `core_body_temperature` is an absolute
 Celsius measurement with its provider measurement location. Daily SpO2 lower and upper values are confidence bounds,

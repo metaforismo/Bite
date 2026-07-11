@@ -19,6 +19,14 @@ const providerFieldsByType: Record<GoogleHealthSyncDataType, string[]> = {
   "daily-respiratory-rate": [], "daily-sleep-temperature-derivations": [],
   "run-vo2-max": ["runVo2Max.runVo2Max"], "vo2-max": ["vo2Max.vo2Max"], "daily-vo2-max": [],
   "core-body-temperature": ["coreBodyTemperature.temperatureCelsius"],
+  "active-energy-burned": ["activeEnergyBurned.kcal"],
+  "active-minutes": ["activeMinutes.activeMinutesByActivityLevel.activity_level_unspecified", "activeMinutes.activeMinutesByActivityLevel.light", "activeMinutes.activeMinutesByActivityLevel.moderate", "activeMinutes.activeMinutesByActivityLevel.vigorous"],
+  "sedentary-period": ["sedentaryPeriod.interval"],
+  exercise: ["exercise.interval.elapsedDuration"],
+  distance: ["distance.millimeters"], altitude: ["altitude.gainMillimeters"],
+  "active-zone-minutes": ["activeZoneMinutes.activeZoneMinutes"],
+  "time-in-heart-rate-zone": ["timeInHeartRateZone.interval"],
+  "activity-level": ["activityLevel.interval"], "swim-lengths-data": ["swimLengthsData.strokeCount"],
 };
 
 export interface GoogleObservationWriteResult {
@@ -28,6 +36,8 @@ export interface GoogleObservationWriteResult {
 
 export interface GoogleSyncFence {
   dataType: GoogleHealthSyncDataType;
+  /** Dedicated repair checkpoints use an opaque key and never replace polling state. */
+  checkpointDataType?: string;
   scanId: string;
   leaseOwner: string;
 }
@@ -127,7 +137,7 @@ export async function recordGoogleScanMembership(
       ON CONFLICT DO NOTHING
     `).bind(
       uid, dataType, scanId, observation.externalId, observation.providerField,
-      uid, uid, fence.dataType, fence.scanId, fence.leaseOwner
+      uid, uid, fence.checkpointDataType ?? fence.dataType, fence.scanId, fence.leaseOwner
     ));
     await database.batch(statements);
     if (!await hasGoogleSyncFence(database, uid, fence)) throw new GoogleSyncFenceLostError();
@@ -159,7 +169,7 @@ export async function tombstoneAbsentGoogleObservations(
     eq(googleHealthSyncSeen.scanId, scanId)
   ));
   const seen = new Set(seenRows.map((row) => chainKey(row.externalId, row.providerField)));
-  const windowField = dataType === "sleep"
+  const windowField = dataType === "sleep" || dataType === "exercise"
     ? sql<number>`COALESCE(${healthObservations.providerSessionEndAt}, ${healthObservations.physicalEndAt})`
     : sql<number>`${healthObservations.physicalStartAt}`;
   const rows = await db.select().from(healthObservations).where(and(
@@ -268,7 +278,7 @@ async function insertFencedObservations(
       row.localOffsetStartMinutes, row.localOffsetEndMinutes, row.civilDate, row.capturedAt,
       row.syncedAt, row.ingestedAt, row.sampleCount, row.expectedSampleCount, row.missingReason,
       row.deleted ? 1 : 0, row.qualityFlagsJSON, row.providerMetadataJSON, row.payloadDigest,
-      uid, uid, fence.dataType, fence.scanId, fence.leaseOwner
+      uid, uid, fence.checkpointDataType ?? fence.dataType, fence.scanId, fence.leaseOwner
     );
   });
   const results = await database.batch(statements);
@@ -294,7 +304,7 @@ async function hasGoogleSyncFence(database: D1Database, uid: string, fence: Goog
       AND checkpoint.scan_id = ?
       AND checkpoint.lease_owner = ?
     LIMIT 1
-  `).bind(uid, fence.dataType, fence.scanId, fence.leaseOwner).first<{ ok: number }>();
+  `).bind(uid, fence.checkpointDataType ?? fence.dataType, fence.scanId, fence.leaseOwner).first<{ ok: number }>();
   return row?.ok === 1;
 }
 

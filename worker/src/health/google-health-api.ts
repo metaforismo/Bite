@@ -16,6 +16,8 @@ export const GOOGLE_HEALTH_SYNC_DATA_TYPES = [
   "respiratory-rate-sleep-summary", "daily-respiratory-rate",
   "daily-sleep-temperature-derivations", "run-vo2-max", "vo2-max", "daily-vo2-max",
   "core-body-temperature",
+  "active-energy-burned", "active-minutes", "sedentary-period", "exercise",
+  "distance", "altitude", "active-zone-minutes", "time-in-heart-rate-zone", "activity-level", "swim-lengths-data",
 ] as const;
 export type GoogleHealthSyncDataType = (typeof GOOGLE_HEALTH_SYNC_DATA_TYPES)[number];
 
@@ -39,6 +41,13 @@ const fieldByType: Record<GoogleHealthSyncDataType, string> = {
   "vo2-max": "vo2Max.sampleTime.physicalTime",
   "daily-vo2-max": "dailyVo2Max.date",
   "core-body-temperature": "coreBodyTemperature.sampleTime.physicalTime",
+  "active-energy-burned": "activeEnergyBurned.interval.startTime",
+  "active-minutes": "activeMinutes.interval.startTime",
+  "sedentary-period": "sedentaryPeriod.interval.startTime",
+  exercise: "exercise.interval.civilStartTime",
+  distance: "distance.interval.startTime", altitude: "altitude.interval.startTime",
+  "active-zone-minutes": "activeZoneMinutes.interval.startTime", "time-in-heart-rate-zone": "timeInHeartRateZone.interval.startTime",
+  "activity-level": "activityLevel.interval.startTime", "swim-lengths-data": "swimLengthsData.interval.startTime",
 };
 
 export interface GoogleHealthPage {
@@ -133,16 +142,18 @@ export function buildGoogleHealthListUrl(input: {
   pageSize?: number;
 }): string {
   const url = new URL(`/v4/users/me/dataTypes/${input.dataType}/dataPoints`, API_ORIGIN);
-  url.searchParams.set("pageSize", String(Math.min(Math.max(input.pageSize ?? 500, 1), 10_000)));
+  const maximumPageSize = input.dataType === "exercise" || input.dataType === "sleep" ? 25 : 10_000;
+  url.searchParams.set("pageSize", String(Math.min(Math.max(input.pageSize ?? 500, 1), maximumPageSize)));
   const field = fieldByType[input.dataType];
   const daily = input.dataType.startsWith("daily-");
-  // Sleep is filtered by civil end time, while checkpoints are physical UTC.
+  // Session types are filtered by civil time, while checkpoints are physical UTC.
   // Cover every valid provider offset (-12:00 through +14:00); sync applies
   // the returned authoritative physical session interval before persistence.
-  const filterStartAt = input.dataType === "sleep" ? input.windowStartAt - 12 * 60 * 60 * 1_000 : input.windowStartAt;
-  const filterEndAt = input.dataType === "sleep" ? input.windowEndAt + 14 * 60 * 60 * 1_000 : input.windowEndAt;
+  const session = input.dataType === "sleep" || input.dataType === "exercise";
+  const filterStartAt = session ? input.windowStartAt - 12 * 60 * 60 * 1_000 : input.windowStartAt;
+  const filterEndAt = session ? input.windowEndAt + 14 * 60 * 60 * 1_000 : input.windowEndAt;
   // Civil filters accept a date or local date-time, never an RFC3339 instant.
-  const civil = input.dataType === "sleep" || daily;
+  const civil = session || daily;
   const start = new Date(filterStartAt).toISOString().slice(0, daily ? 10 : civil ? 19 : undefined);
   // A daily point represents the entire civil date. The physical checkpoint
   // normally ends during the current UTC day, so its exclusive date bound

@@ -19,6 +19,8 @@ import healthPresentationRoute from "./routes/health-presentation";
 import privacyRoute from "./routes/privacy";
 import { cleanupExpiredPrivacyExports, runDuePrivacyJobs } from "./privacy/runner";
 import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
+import { runGoogleHealthWebhookInbox } from "./health/google-health-webhook";
+import { googleHealthWebhookRoutes } from "./routes/google-health-webhook";
 import {
   googleHealthAuthenticatedRoutes,
   googleHealthCallbackRoutes,
@@ -68,6 +70,7 @@ app.get("/", (c) =>
   })
 );
 app.route("/", googleHealthCallbackRoutes);
+app.route("/", googleHealthWebhookRoutes);
 
 // Authenticated API surface.
 const v1 = new Hono<AppBindings>();
@@ -109,6 +112,7 @@ export default {
     if (controller.cron === "* * * * *") {
       ctx.waitUntil(Promise.all([
         runGoogleHealthSyncSweep(env),
+        runGoogleHealthWebhookInbox(env),
         runDuePrivacyJobs(env),
       ]).then(() => undefined));
       return;

@@ -28,7 +28,7 @@ export interface DailyHealthFact {
 
 const domainMetrics: Record<HealthDomain, HealthObservationInput["metric"][]> = {
   cardiorespiratory: ["vo2_max"],
-  activity: ["steps", "active_energy", "active_minutes", "sedentary_minutes", "workout_duration"],
+  activity: ["steps", "active_energy", "active_minutes", "sedentary_minutes", "active_zone_minutes", "time_in_heart_rate_zone", "activity_level_duration", "distance", "altitude_gain", "swim_strokes", "workout_duration"],
   sleep: ["sleep_core", "sleep_deep", "sleep_rem", "sleep_awake"],
   autonomic: ["resting_heart_rate", "hrv_sdnn", "hrv_rmssd", "respiratory_rate", "spo2", "skin_temperature_delta"],
   body: ["weight", "body_fat"],

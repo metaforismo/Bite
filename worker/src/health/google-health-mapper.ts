@@ -324,6 +324,132 @@ export async function mapGoogleHealthDataPoint(
       candidates = [observation];
       break;
     }
+    case "active-energy-burned": {
+      const parsed = z.object({ activeEnergyBurned: z.object({ interval: IntervalSchema, kcal: z.number().finite().nonnegative() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_active_energy_burned");
+      candidates = [intervalObservation(common, parsed.data.activeEnergyBurned.interval, {
+        providerField: "activeEnergyBurned.kcal", measurementProtocol: "google_raw_active_energy_interval",
+        metric: "active_energy", statistic: "sum", value: parsed.data.activeEnergyBurned.kcal, unit: "kcal", physiologicalContext: "mixed",
+      })];
+      break;
+    }
+    case "active-minutes": {
+      const level = z.object({ activityLevel: z.string().min(1).max(80), activeMinutes: Int64Schema }).passthrough();
+      const parsed = z.object({ activeMinutes: z.object({ interval: IntervalSchema, activeMinutesByActivityLevel: z.array(level).min(1).max(4) }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_active_minutes");
+      const seen = new Set<string>();
+      for (const item of parsed.data.activeMinutes.activeMinutesByActivityLevel) {
+        if (item.activityLevel.endsWith("UNSPECIFIED")) throw new GoogleHealthMappingError("unspecified_active_minutes_activity_level");
+        if (seen.has(item.activityLevel)) throw new GoogleHealthMappingError("duplicate_active_minutes_activity_level");
+        seen.add(item.activityLevel);
+        const observation = intervalObservation(common, parsed.data.activeMinutes.interval, {
+          providerField: `activeMinutes.activeMinutesByActivityLevel.${item.activityLevel.toLowerCase()}`,
+          measurementProtocol: `google_active_minutes_${item.activityLevel.toLowerCase()}`,
+          metric: "active_minutes", statistic: "sum", value: item.activeMinutes, unit: "min", physiologicalContext: "mixed",
+        });
+        observation.providerMetadata = { activityLevel: item.activityLevel };
+        candidates.push(observation);
+      }
+      break;
+    }
+    case "sedentary-period": {
+      const parsed = z.object({ sedentaryPeriod: z.object({ interval: IntervalSchema }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_sedentary_period");
+      const interval = parsed.data.sedentaryPeriod.interval;
+      candidates = [intervalObservation(common, interval, {
+        providerField: "sedentaryPeriod.interval", measurementProtocol: "google_worn_sedentary_interval",
+        metric: "sedentary_minutes", statistic: "duration", value: positiveDurationSeconds(timestamp(interval.startTime), timestamp(interval.endTime)) / 60,
+        unit: "min", physiologicalContext: "awake",
+      })];
+      break;
+    }
+    case "exercise": {
+      const metrics = z.object({
+        caloriesKcal: z.number().finite().nonnegative().optional(), distanceMillimeters: z.number().finite().nonnegative().optional(),
+        steps: Int64Schema.optional(), averageHeartRateBeatsPerMinute: Int64Schema.optional(), activeZoneMinutes: Int64Schema.optional(),
+      }).passthrough();
+      const parsed = z.object({ exercise: z.object({
+        interval: IntervalSchema, exerciseType: z.string().min(1).max(120), displayName: z.string().max(240),
+        activeDuration: z.string().optional(), metricsSummary: metrics,
+        exerciseMetadata: z.object({ hasGps: z.boolean().optional(), poolLengthMillimeters: Int64Schema.optional() }).passthrough().optional(),
+        updateTime: z.string().optional(), createTime: z.string().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_exercise");
+      const exercise = parsed.data.exercise;
+      const elapsedMinutes = positiveDurationSeconds(timestamp(exercise.interval.startTime), timestamp(exercise.interval.endTime)) / 60;
+      const activeSeconds = exercise.activeDuration === undefined ? null : protobufDurationSeconds(exercise.activeDuration);
+      if (activeSeconds !== null && activeSeconds > elapsedMinutes * 60) throw new GoogleHealthMappingError("exercise_active_duration_exceeds_elapsed");
+      const observation = intervalObservation(common, exercise.interval, {
+        providerField: "exercise.interval.elapsedDuration", measurementProtocol: "google_exercise_session_elapsed_duration",
+        metric: "workout_duration", statistic: "duration", value: elapsedMinutes, unit: "min", physiologicalContext: "workout",
+      });
+      // Summary steps/calories remain metadata: canonical totals come from the
+      // reconciled interval collections, preventing workout double counting.
+      observation.providerMetadata = {
+        exerciseType: exercise.exerciseType, displayName: exercise.displayName,
+        activeDurationSeconds: activeSeconds, elapsedDurationSeconds: elapsedMinutes * 60,
+        summaryCaloriesKcal: exercise.metricsSummary.caloriesKcal ?? null,
+        summaryDistanceMillimeters: exercise.metricsSummary.distanceMillimeters ?? null,
+        summarySteps: exercise.metricsSummary.steps ?? null,
+        averageHeartRateBpm: exercise.metricsSummary.averageHeartRateBeatsPerMinute ?? null,
+        activeZoneMinutes: exercise.metricsSummary.activeZoneMinutes ?? null,
+        hasGps: exercise.exerciseMetadata?.hasGps ?? null,
+        poolLengthMillimeters: exercise.exerciseMetadata?.poolLengthMillimeters ?? null,
+        providerUpdateTime: exercise.updateTime ?? null, providerCreateTime: exercise.createTime ?? null,
+      };
+      candidates = [observation];
+      break;
+    }
+    case "distance": case "altitude": {
+      const key = dataType === "distance" ? "distance" : "altitude";
+      const parsed = z.object({ [key]: z.object({ interval: IntervalSchema,
+        ...(dataType === "distance" ? { millimeters: Int64Schema } : { gainMillimeters: Int64Schema }),
+      }).passthrough() }).passthrough().safeParse(raw) as any;
+      if (!parsed.success) throw new GoogleHealthMappingError(`invalid_${key}`);
+      const value = parsed.data[key], millimeters = dataType === "distance" ? value.millimeters : value.gainMillimeters;
+      if (millimeters < 0) throw new GoogleHealthMappingError(`invalid_${key}_semantics`);
+      candidates = [intervalObservation(common, value.interval, { providerField: dataType === "distance" ? "distance.millimeters" : "altitude.gainMillimeters",
+        measurementProtocol: `google_raw_${key}_interval`, metric: dataType === "distance" ? "distance" : "altitude_gain",
+        statistic: "sum", value: millimeters / 1000, unit: "m", physiologicalContext: "mixed" })];
+      break;
+    }
+    case "active-zone-minutes": {
+      const parsed = z.object({ activeZoneMinutes: z.object({ interval: IntervalSchema, heartRateZone: z.string().min(1).max(80), activeZoneMinutes: Int64Schema }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success || parsed.data.activeZoneMinutes.activeZoneMinutes < 0) throw new GoogleHealthMappingError("invalid_active_zone_minutes");
+      const v = parsed.data.activeZoneMinutes, observation = intervalObservation(common, v.interval, { providerField: "activeZoneMinutes.activeZoneMinutes",
+        measurementProtocol: `google_active_zone_minutes_${safeEnum(v.heartRateZone)}`, metric: "active_zone_minutes", statistic: "sum",
+        value: v.activeZoneMinutes, unit: "min", physiologicalContext: "workout" });
+      if (v.heartRateZone === "HEART_RATE_ZONE_UNSPECIFIED") throw new GoogleHealthMappingError("unspecified_active_zone_minutes_zone");
+      observation.providerMetadata = { heartRateZone: v.heartRateZone }; candidates = [observation]; break;
+    }
+    case "time-in-heart-rate-zone": {
+      const parsed = z.object({ timeInHeartRateZone: z.object({ interval: IntervalSchema, heartRateZoneType: z.string().min(1).max(80) }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_time_in_heart_rate_zone");
+      const v = parsed.data.timeInHeartRateZone, minutes = positiveDurationSeconds(timestamp(v.interval.startTime), timestamp(v.interval.endTime)) / 60;
+      if (v.heartRateZoneType.endsWith("UNSPECIFIED")) throw new GoogleHealthMappingError("unspecified_time_in_heart_rate_zone");
+      const observation = intervalObservation(common, v.interval, { providerField: "timeInHeartRateZone.interval",
+        measurementProtocol: `google_time_in_hr_zone_${safeEnum(v.heartRateZoneType)}`, metric: "time_in_heart_rate_zone", statistic: "duration",
+        value: minutes, unit: "min", physiologicalContext: "workout" });
+      observation.providerMetadata = { heartRateZoneType: v.heartRateZoneType }; candidates = [observation]; break;
+    }
+    case "activity-level": {
+      const parsed = z.object({ activityLevel: z.object({ interval: IntervalSchema, activityLevelType: z.string().min(1).max(80) }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_activity_level");
+      const v = parsed.data.activityLevel, minutes = positiveDurationSeconds(timestamp(v.interval.startTime), timestamp(v.interval.endTime)) / 60;
+      if (v.activityLevelType === "ACTIVITY_LEVEL_TYPE_UNSPECIFIED") throw new GoogleHealthMappingError("unspecified_activity_level");
+      const observation = intervalObservation(common, v.interval, { providerField: "activityLevel.interval",
+        measurementProtocol: `google_activity_level_${safeEnum(v.activityLevelType)}`, metric: "activity_level_duration",
+        statistic: "duration", value: minutes, unit: "min", physiologicalContext: "awake" });
+      observation.providerMetadata = { activityLevelType: v.activityLevelType }; candidates = [observation]; break;
+    }
+    case "swim-lengths-data": {
+      const parsed = z.object({ swimLengthsData: z.object({ interval: IntervalSchema, swimStrokeType: z.string().min(1).max(80), strokeCount: Int64Schema }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success || parsed.data.swimLengthsData.strokeCount < 0) throw new GoogleHealthMappingError("invalid_swim_lengths_data");
+      const v = parsed.data.swimLengthsData, observation = intervalObservation(common, v.interval, { providerField: "swimLengthsData.strokeCount",
+        measurementProtocol: `google_swim_strokes_${safeEnum(v.swimStrokeType)}`, metric: "swim_strokes", statistic: "sum",
+        value: v.strokeCount, unit: "count", physiologicalContext: "workout" });
+      observation.providerMetadata = { swimStrokeType: v.swimStrokeType }; candidates = [observation]; break;
+    }
     case "sleep": {
       const stage = z.object({
         startTime: z.string().min(1), startUtcOffset: z.string().min(1),
@@ -527,6 +653,14 @@ function positiveDurationSeconds(start: number, end: number): number {
   if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 7 * 24 * 60 * 60) {
     throw new GoogleHealthMappingError("invalid_measurement_window");
   }
+  return seconds;
+}
+
+function protobufDurationSeconds(value: string): number {
+  const match = /^(\d+)(?:\.(\d{1,9}))?s$/.exec(value);
+  if (!match) throw new GoogleHealthMappingError("invalid_protobuf_duration");
+  const seconds = Number(match[1]) + Number(`0.${match[2] ?? "0"}`);
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 7 * 24 * 60 * 60) throw new GoogleHealthMappingError("invalid_protobuf_duration");
   return seconds;
 }
 
