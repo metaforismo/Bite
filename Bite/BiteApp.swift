@@ -10,6 +10,8 @@ struct BiteApp: App {
     @State private var showV2MiniOnboarding = false
     @State private var pendingDeepLink: BiteDeepLink?
     @State private var authSession: AuthSession?
+    @State private var deletionRecoveryError: String?
+    @State private var showDeletionRecoverySignIn = false
 
     private let v2OnboardingMarkerKey = "bite_v2_onboarding_seen"
 
@@ -22,6 +24,8 @@ struct BiteApp: App {
             Group {
                 if BiteModelContainer.startupErrorDescription != nil {
                     dataStoreRecoveryScreen
+                } else if let deletionRecoveryError {
+                    deletionRecoveryScreen(message: deletionRecoveryError)
                 } else if isLoading {
                     launchScreen
                         .ignoresSafeArea()
@@ -82,8 +86,15 @@ struct BiteApp: App {
                 }
             }
             .task {
-                let loaded = StorageService.shared.loadProfile()
                 authSession = AuthService.shared.session
+                switch AccountDeletionRecoveryStore.recoveryState() {
+                case .pending, .failed, .completed:
+                    await resumePendingDeletion()
+                    return
+                case .none, .keyOnly:
+                    break
+                }
+                let loaded = StorageService.shared.loadProfile()
                 withAnimation(.easeOut(duration: 0.3)) {
                     userProfile = loaded
                     isLoading = false
@@ -152,5 +163,92 @@ struct BiteApp: App {
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.biteBackground)
+    }
+
+    private func deletionRecoveryScreen(message: String) -> some View {
+        VStack(spacing: 18) {
+            Image(systemName: "trash.slash")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text("Finish clearing this device")
+                .font(.title2.bold())
+            Text("Your Bite account deletion was accepted, but local cleanup did not finish. Bite keeps the data boundary closed until cleanup succeeds.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            recoveryActionControl
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.biteBackground)
+        .fullScreenCover(isPresented: $showDeletionRecoverySignIn) {
+            SignInView { session in
+                authSession = session
+                showDeletionRecoverySignIn = false
+                Task { await resumePendingDeletion() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recoveryActionControl: some View {
+        switch AccountDeletionRecoveryStore.recoveryAction(currentUID: authSession?.uid) {
+        case .signIn:
+            Button("Sign in to continue deletion") {
+                showDeletionRecoverySignIn = true
+            }
+        case .resumeCloud:
+            Button("Check deletion status") {
+                Task { await resumePendingDeletion() }
+            }
+        case .restartCloud:
+            Button("Retry cloud deletion") {
+                Task { await resumePendingDeletion() }
+            }
+        case .finishLocalCleanup:
+            Button("Retry local cleanup") {
+                Task { await resumePendingDeletion() }
+            }
+        case .continueApp:
+            EmptyView()
+        }
+    }
+
+    @MainActor
+    private func resumePendingDeletion() async {
+        deletionRecoveryError = nil
+        do {
+            let action = AccountDeletionRecoveryStore.recoveryAction(
+                currentUID: authSession?.uid
+            )
+            if action == .signIn {
+                showDeletionRecoverySignIn = true
+                return
+            }
+            if action == .restartCloud {
+                guard let uid = authSession?.uid else { throw BiteAPIError.notAuthenticated }
+                try AccountDeletionRecoveryStore.restartAfterFailure(currentUID: uid)
+                try await CloudPrivacyService.shared.deleteAccount(currentUID: uid)
+            } else if action == .resumeCloud {
+                guard let uid = authSession?.uid else {
+                    throw CloudPrivacyError.jobFailed("Sign in again to verify that cloud deletion completed. Local data has not been cleared.")
+                }
+                try await CloudPrivacyService.shared.deleteAccount(currentUID: uid)
+            }
+            guard AccountDeletionRecoveryStore.load()?.cloudCompleted == true else {
+                throw CloudPrivacyError.jobFailed("Cloud deletion has not completed. Local data has not been cleared.")
+            }
+            try await StorageService.shared.eraseAllUserData {
+                try AuthService.shared.signOut()
+            }
+            userProfile = .default
+            authSession = nil
+            isLoading = false
+        } catch {
+            deletionRecoveryError = error.localizedDescription
+        }
     }
 }

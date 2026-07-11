@@ -10,6 +10,7 @@ import {
   type HealthObservationInput,
 } from "../health/observations";
 import type { AppBindings } from "../types";
+import { hasActiveDeletion } from "../privacy/barrier";
 
 const router = new Hono<AppBindings>();
 const MAX_CLIENT_OBSERVATIONS_PER_USER = 500_000;
@@ -87,6 +88,9 @@ router.post("/health-observations", async (c) => {
   }
 
   const db = drizzle(c.env.DB);
+  if (await hasActiveDeletion(c.env, uid)) {
+    return c.json({ error: "account_deletion_in_progress" }, 409);
+  }
   await db.insert(users).values({ firebaseUid: uid, createdAt: now }).onConflictDoNothing();
   if (candidates.length > 0) {
     const count = await c.env.DB.prepare(
@@ -115,6 +119,9 @@ router.post("/health-observations", async (c) => {
   ]));
 
   for (const candidate of candidates) {
+    if (await hasActiveDeletion(c.env, uid)) {
+      return c.json({ error: "account_deletion_in_progress" }, 409);
+    }
     const knownDigest = known.get(candidate.key);
     if (knownDigest !== undefined) {
       results.push({

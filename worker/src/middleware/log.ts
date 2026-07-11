@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { requestLog } from "../db/schema";
 import type { AppBindings } from "../types";
+import { hasActiveDeletion } from "../privacy/barrier";
 
 /**
  * Request-logging middleware.
@@ -25,6 +26,9 @@ export function requestLogger(): MiddlewareHandler<AppBindings> {
 
     const insert = async () => {
       try {
+        // Logging must not recreate a user-scoped row after the deletion
+        // runner's final D1 sweep.
+        if (uid && await hasActiveDeletion(c.env, uid)) return;
         const db = drizzle(c.env.DB);
         await db.insert(requestLog).values({
           firebaseUid: uid,

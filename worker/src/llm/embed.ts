@@ -91,6 +91,27 @@ export function userNamespace(uid: string): string {
   return `u:${uid}`;
 }
 
+async function recordVectorOwnership(
+  uid: string,
+  namespace: "memories" | "files",
+  vectorId: string,
+  sourceTable: string,
+  sourceId: string,
+  env: Env
+): Promise<void> {
+  await env.DB.prepare(`
+    INSERT INTO vector_index_records (
+      id, firebase_uid, vector_id, namespace, source_table, source_id, created_at
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    ON CONFLICT(vector_id) DO UPDATE SET
+      firebase_uid = excluded.firebase_uid,
+      namespace = excluded.namespace,
+      source_table = excluded.source_table,
+      source_id = excluded.source_id,
+      created_at = excluded.created_at
+  `).bind(crypto.randomUUID(), uid, vectorId, namespace, sourceTable, sourceId, Date.now()).run();
+}
+
 export interface MemoryVectorMeta {
   uid: string;
   category: string;
@@ -113,6 +134,12 @@ export async function upsertMemoryEmbedding(
       metadata: { uid, category, text } satisfies MemoryVectorMeta,
     },
   ]);
+  try {
+    await recordVectorOwnership(uid, "memories", memoryId, "memories", memoryId, env);
+  } catch (error) {
+    await env.VECTOR_INDEX_MEMORIES.deleteByIds([memoryId]).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function deleteMemoryEmbedding(
@@ -120,6 +147,8 @@ export async function deleteMemoryEmbedding(
   env: Env
 ): Promise<void> {
   await env.VECTOR_INDEX_MEMORIES.deleteByIds([memoryId]);
+  await env.DB.prepare("DELETE FROM vector_index_records WHERE vector_id = ?1")
+    .bind(memoryId).run();
 }
 
 export interface MemoryQueryHit {
@@ -173,9 +202,10 @@ export async function upsertFileChunkEmbedding(
   env: Env
 ): Promise<void> {
   const values = await embedText(text, env);
+  const vectorId = `${fileId}:${chunkId}`;
   await env.VECTOR_INDEX_FILES.upsert([
     {
-      id: `${fileId}:${chunkId}`,
+      id: vectorId,
       values,
       namespace: userNamespace(uid),
       metadata: {
@@ -186,4 +216,10 @@ export async function upsertFileChunkEmbedding(
       } satisfies FileChunkVectorMeta,
     },
   ]);
+  try {
+    await recordVectorOwnership(uid, "files", vectorId, "files", fileId, env);
+  } catch (error) {
+    await env.VECTOR_INDEX_FILES.deleteByIds([vectorId]).catch(() => undefined);
+    throw error;
+  }
 }

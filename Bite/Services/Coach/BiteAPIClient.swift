@@ -45,6 +45,7 @@ final class BiteAPIClient: Sendable {
         method: String = "GET",
         body: Data? = nil,
         queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:],
         token: String
     ) -> URLRequest {
         var url = baseURL
@@ -61,6 +62,7 @@ final class BiteAPIClient: Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         req.httpBody = body
         return req
     }
@@ -80,6 +82,15 @@ final class BiteAPIClient: Sendable {
         try await jsonRequest(path: path, method: "POST", body: nil)
     }
 
+    func postIdempotent<Out: Decodable>(_ path: String, key: String) async throws -> Out {
+        try await jsonRequest(
+            path: path,
+            method: "POST",
+            body: nil,
+            headers: ["Idempotency-Key": key]
+        )
+    }
+
     func patch<In: Encodable, Out: Decodable>(_ path: String, body: In) async throws -> Out {
         let data = try JSONEncoder.bite.encode(body)
         return try await jsonRequest(path: path, method: "PATCH", body: data)
@@ -97,23 +108,46 @@ final class BiteAPIClient: Sendable {
         path: String,
         method: String,
         body: Data?,
-        queryItems: [URLQueryItem] = []
+        queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:]
     ) async throws -> Out {
         if let configurationError { throw configurationError }
         let token = try await auth.currentIDToken()
-        let req = request(path: path, method: method, body: body, queryItems: queryItems, token: token)
+        let req = request(
+            path: path, method: method, body: body,
+            queryItems: queryItems, headers: headers, token: token
+        )
 
         let (data, response) = try await dataTask(req)
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
             // One-shot refresh + retry.
             let newToken = try await auth.refreshIDToken()
-            let retry = request(path: path, method: method, body: body, queryItems: queryItems, token: newToken)
+            let retry = request(
+                path: path, method: method, body: body,
+                queryItems: queryItems, headers: headers, token: newToken
+            )
             let (retryData, retryResp) = try await dataTask(retry)
             try Self.assertSuccess(response: retryResp, data: retryData)
             return try decoder.decode(Out.self, from: retryData)
         }
         try Self.assertSuccess(response: response, data: data)
         return try decoder.decode(Out.self, from: data)
+    }
+
+    func getData(_ path: String) async throws -> Data {
+        if let configurationError { throw configurationError }
+        let token = try await auth.currentIDToken()
+        let req = request(path: path, token: token)
+        let (data, response) = try await dataTask(req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            let refreshed = try await auth.refreshIDToken()
+            let retry = request(path: path, token: refreshed)
+            let (retryData, retryResponse) = try await dataTask(retry)
+            try Self.assertSuccess(response: retryResponse, data: retryData)
+            return retryData
+        }
+        try Self.assertSuccess(response: response, data: data)
+        return data
     }
 
     private func dataTask(_ req: URLRequest) async throws -> (Data, URLResponse) {

@@ -67,7 +67,7 @@ struct BiteTests {
 
     @MainActor
     @Test func profileNutritionExportDeclaresItsNarrowScope() throws {
-        let data = StorageService.shared.exportProfileAndNutritionData()
+        let data = try StorageService.shared.exportProfileAndNutritionData()
         let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(payload["format"] as? String == "bite-profile-nutrition-v1")
         #expect(payload["included"] as? [String] == [
