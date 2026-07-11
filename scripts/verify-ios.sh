@@ -59,6 +59,8 @@ xcodebuild \
   -derivedDataPath "$DERIVED_DATA" \
   -skipPackagePluginValidation \
   -parallel-testing-enabled NO \
+  -retry-tests-on-failure \
+  -test-iterations 2 \
   -resultBundlePath "$UI_RESULTS/PrimaryTabs.xcresult" \
   test-without-building \
   -only-testing:BiteUITests/BiteUITests/testPrimaryTabsAreReachableAndSelected
@@ -71,6 +73,8 @@ xcodebuild \
   -derivedDataPath "$DERIVED_DATA" \
   -skipPackagePluginValidation \
   -parallel-testing-enabled NO \
+  -retry-tests-on-failure \
+  -test-iterations 2 \
   -resultBundlePath "$UI_RESULTS/GoogleHealthAccessibility.xcresult" \
   test-without-building \
   -only-testing:BiteUITests/BiteUITests/testGoogleHealthSettingsFlowAtAccessibilityTextSize

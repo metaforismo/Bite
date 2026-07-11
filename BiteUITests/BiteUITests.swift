@@ -1,5 +1,6 @@
 import XCTest
 
+@MainActor
 final class BiteUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -9,7 +10,6 @@ final class BiteUITests: XCTestCase {
         app.launchArguments += ["-bite-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     }
 
-    @MainActor
     func testPrimaryTabsAreReachableAndSelected() throws {
         app.launch()
         let home = app.buttons["homeTab.home"]
@@ -24,7 +24,6 @@ final class BiteUITests: XCTestCase {
         XCTAssertTrue(biology.isSelected)
     }
 
-    @MainActor
     func testGoogleHealthSettingsFlowAtAccessibilityTextSize() throws {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
         app.launch()
@@ -62,7 +61,6 @@ final class BiteUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    @MainActor
     func testLaunchPerformance() throws {
         measure(metrics: [XCTApplicationLaunchMetric()]) {
             app.launch()
