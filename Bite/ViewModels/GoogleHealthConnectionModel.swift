@@ -47,6 +47,29 @@ final class GoogleHealthConnectionModel {
         )
     }
 
+    #if DEBUG
+    /// Deterministic, local-only connection state for XCUITest navigation.
+    /// It never creates credentials, observations, or a backend session.
+    static func uiTestDisconnected() -> GoogleHealthConnectionModel {
+        let disconnected = GoogleHealthConnectionDTO(
+            status: .disconnected,
+            connectedAt: nil,
+            lastSyncAt: nil,
+            grantedScopes: [],
+            missingScopes: [],
+            errorCode: nil
+        )
+        return GoogleHealthConnectionModel(
+            client: GoogleHealthConnectionClient(
+                fetchStatus: { disconnected },
+                createAuthorizationSession: { throw CancellationError() },
+                disconnect: { _ in throw CancellationError() }
+            ),
+            authorizer: GoogleHealthWebAuthorizer()
+        )
+    }
+    #endif
+
     var isBusy: Bool {
         if isSyncing { return true }
         switch phase {

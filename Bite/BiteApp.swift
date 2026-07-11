@@ -15,14 +15,34 @@ struct BiteApp: App {
 
     private let v2OnboardingMarkerKey = "bite_v2_onboarding_seen"
 
+    private var isUITesting: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-bite-ui-testing")
+        #else
+        false
+        #endif
+    }
+
     init() {
         UIWindow.appearance().backgroundColor = UIColor(Color.biteBackground)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-bite-ui-testing") {
+            var profile = UserProfile.default
+            profile.name = "Test User"
+            profile.hasCompletedOnboarding = true
+            profile.healthEnabled = false
+            _userProfile = State(initialValue: profile)
+            _isLoading = State(initialValue: false)
+        }
+        #endif
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if BiteModelContainer.startupErrorDescription != nil {
+                if isUITesting {
+                    BiteShell(userProfile: $userProfile, pendingDeepLink: $pendingDeepLink)
+                } else if BiteModelContainer.startupErrorDescription != nil {
                     dataStoreRecoveryScreen
                 } else if let deletionRecoveryError {
                     deletionRecoveryScreen(message: deletionRecoveryError)
@@ -86,6 +106,7 @@ struct BiteApp: App {
                 }
             }
             .task {
+                guard !isUITesting else { return }
                 authSession = AuthService.shared.session
                 switch AccountDeletionRecoveryStore.recoveryState() {
                 case .pending, .failed, .completed:
@@ -118,7 +139,11 @@ struct BiteApp: App {
                 _ = try? await AppleHealthSyncService.shared.sync(profile: userProfile)
             }
         }
+        #if DEBUG
+        .modelContainer(isUITesting ? BiteModelContainer.uiTesting : BiteModelContainer.shared)
+        #else
         .modelContainer(BiteModelContainer.shared)
+        #endif
     }
 
     private var launchScreen: some View {

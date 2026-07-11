@@ -5,8 +5,9 @@ This runbook separates source verification from credentialed deployment. A green
 ## Automated pull-request gates
 
 The `Worker` workflow runs TypeScript checking, the complete Workers-runtime test suite, fresh and adopted D1 migration checks, a Wrangler deploy dry-run, high/critical dependency audit and committed-config validation.
+It also runs a source-level science-claim lint, asserts that wearable Healthspan and Recovery outputs remain fail-closed, and validates the privacy-safe Fitbit acceptance-record template.
 
-The `iOS` workflow uses the latest stable Xcode, builds all products for testing, runs `BiteTests`, and performs a Release simulator build with code signing disabled. UI tests are intentionally outside the credential-free PR gate because authentication and HealthKit consent require a provisioned test account and simulator state.
+The `iOS` workflow uses the latest stable Xcode, builds all products for testing, runs `BiteTests`, runs deterministic XCUITest journeys for primary navigation and Google Health settings at accessibility XXXL, and performs a Release simulator build with code signing disabled. The UI journeys use a Debug-only, disconnected local connection state: they verify real views, navigation and accessibility without creating credentials, health observations or backend sessions. Live Google OAuth, Fitbit data import, HealthKit consent and physical-device behavior remain separate credentialed release gates.
 
 Run the same source gates locally:
 
@@ -43,6 +44,15 @@ Complete these steps in order and retain command output or screenshots in the re
 
 ## Physical-device acceptance gate
 
+Copy `docs/acceptance/fitbit-physical.template.json` into the protected release record (not the public repository), complete it only with real staging results, then validate it:
+
+```bash
+cd worker
+BITE_RELEASE_COMMIT_SHA="$(git rev-parse HEAD)" npm run device:verify -- /protected/release-records/fitbit-physical.json
+```
+
+Every check must be `passed`; no simulated/mock result can satisfy the validator. Each check requires its own evidence artifact with unique content; reused IDs, copied identical files and hardlinks cannot attest multiple checks. Each `evidenceIds` entry points to an artifact declared with relative path, byte size, capture time and SHA-256. Validation binds the record to `BITE_RELEASE_COMMIT_SHA`, rejects symlinks/path escapes, reads the artifact from the protected record directory and verifies its size/digest, so a self-reported checkbox or dangling evidence name cannot pass. Redact account IDs, Google health user IDs, source/record IDs, serial/MAC addresses, OAuth codes and tokens. Every artifact, including screenshots, is scanned for credential-shaped byte sequences; the operator must still inspect screenshots and every artifact before retention.
+
 On a supported iPhone with an Apple Health dataset and the intended Fitbit/Google source:
 
 1. Grant only a subset of Health permissions and confirm denied/missing metrics remain explicit rather than becoming zero.
@@ -51,6 +61,18 @@ On a supported iPhone with an Apple Health dataset and the intended Fitbit/Googl
 4. Exercise background/foreground transitions, offline launch, expired Firebase token, expired Google token and interrupted sync recovery.
 5. Confirm Healthspan Trend shows eligibility/coverage and never labels wearable estimates as biological age or pace of aging.
 6. Run VoiceOver, Dynamic Type XXXL, Reduce Motion, dark mode and high-contrast checks on Today, Biology, Coach, export and deletion flows.
+
+The Fitbit gate requires the user's wearable to sync through Fitbit/Google first; Bite does not pair with it over Bluetooth. An installed app, allowlisted staging account, deployed HTTPS Worker, configured Google Cloud project and granted minimum scopes are prerequisites. Google OAuth verification and any applicable recurring CASA assessment are release gates. Repository CI cannot certify them.
+
+## Scientific release claim gate
+
+The automated lint blocks a narrow set of affirmative wearable aging, longevity, diagnosis and numerical Recovery claims and verifies the current null-output contracts. It is a regression guard, not clinical validation or regulatory review. Release review must additionally confirm:
+
+- Phenotypic Age is shown only for one dated panel containing the nine Levine inputs in required units; it is a mortality-risk model estimate, not a diagnosis.
+- Healthspan Trend remains source-attributed, domain-only eligibility and robust within-person comparison. Its data-quality value is not clinical confidence.
+- Pace of aging remains unavailable. DunedinPACE cannot be recreated from Apple Health, Fitbit, onboarding or nutrition data.
+- Recovery remains unavailable as a score until a versioned formula has prospective validation for the intended population and documented exclusions.
+- Coach/UI copy does not imply that direction or correlation proves causation, treatment, disease prediction, longer life or slower aging.
 
 ## Release decision
 

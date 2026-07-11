@@ -18,6 +18,10 @@ struct HomeBottomTabPill: View {
                         TabPillItem(tab: tab, isActive: router.homeTab == tab, morphNS: morphNS)
                     }
                     .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
+                    .accessibilityLabel(tab.displayName)
+                    .accessibilityHint("Shows the \(tab.displayName) tab")
+                    .accessibilityAddTraits(router.homeTab == tab ? .isSelected : [])
+                    .accessibilityIdentifier("homeTab.\(tab.rawValue)")
                 }
             }
             .padding(6)
@@ -68,6 +72,7 @@ private struct TabPillItem: View {
                 .foregroundStyle(isActive ? .biteInk : .biteInkMuted)
         }
         .frame(minWidth: 56)
+        .frame(minHeight: 44)
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
     }

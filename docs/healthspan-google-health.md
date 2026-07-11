@@ -12,6 +12,8 @@ Bite exposes three separate concepts:
 1. **Daily Recovery** is a short-horizon wellness signal. It may use recent
    sleep, training load, resting heart rate, and source-specific HRV relative
    to a personal baseline. It must show freshness, coverage, and exclusions.
+   The current release does not compute a Recovery score; its endpoint returns
+   `null` until a versioned model is prospectively validated.
 2. **Healthspan Trend** is a slow-moving, non-age wellness trajectory across
    cardiorespiratory fitness, activity, sleep regularity, autonomic recovery,
    and body composition. It is not enabled until the longitudinal observation
@@ -29,13 +31,18 @@ Bite exposes three separate concepts:
 True DunedinPACE is a DNA-methylation assay. Bite may import a certified lab
 result in the future, but it will not recreate DunedinPACE from wearable data.
 
+Onboarding answers, nutrition logs, Apple Health and Fitbit observations can explain context and determine whether a domain has enough source-consistent evidence. They are not substitute biomarkers for Phenotypic Age and are not inputs to a pace-of-aging estimate. The repository claim lint and fail-closed response tests enforce this boundary; they do not constitute clinical validation.
+
 ## Fitbit device and API choice
 
 Bite uses the cloud-based **Google Health API v4** on iOS for data that a
-user's Fitbit account has synced to Google. The current authorization does not
-request settings access or call `pairedDevices`, so Bite cannot yet verify a
-specific wearable model or claim a direct connection to a device marketed as
-“Fitbit Air.” Health Connect is a separate Android on-device platform.
+user's Fitbit account has synced to Google. Authorization includes the minimum
+read-only settings scope needed for Google's `pairedDevices` inventory. Bite
+can display Google's product name, device type, battery state, last-sync time
+and advertised capabilities, but does not retain its resource name, serial,
+MAC address or another stable hardware identifier. This remains cloud account
+inventory, not proof of a direct Bluetooth connection. Health Connect is a
+separate Android on-device platform.
 
 The [official Google Health data-type index](https://developers.google.com/health/data-types?hl=en)
 currently exposes the ingredients Bite needs: heart rate, resting heart rate,

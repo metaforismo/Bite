@@ -31,6 +31,7 @@ Official references:
    - `googlehealth.activity_and_fitness.readonly`
    - `googlehealth.health_metrics_and_measurements.readonly`
    - `googlehealth.sleep.readonly`
+   - `googlehealth.settings.readonly` (paired-device inventory only)
 
 The Worker records the scopes actually granted. Partial consent stays partial;
 it is never silently upgraded in Bite's database.
@@ -158,7 +159,7 @@ therefore requires an allowlisted real Google account and real synced data.
 Before merging the integration stack into a release branch, record evidence of:
 
 - connection from a physical iPhone through the system browser;
-- consent limited to the three scopes above;
+- consent limited to the four read-only scopes above;
 - `healthUserId` binding from `users/me/identity`;
 - app relaunch with the connection still valid;
 - access-token refresh after expiry;

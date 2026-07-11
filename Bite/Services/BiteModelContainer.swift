@@ -81,4 +81,17 @@ enum BiteModelContainer {
             }
         }
     }()
+
+    #if DEBUG
+    /// Isolated store for XCUITest. CI starts from a clean checkout and must not
+    /// depend on an app-group container, an existing migration, or local data.
+    static let uiTesting: ModelContainer = {
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        do {
+            return try ModelContainer(for: schema, configurations: [configuration])
+        } catch {
+            fatalError("Failed to create the in-memory UI-test container: \(error)")
+        }
+    }()
+    #endif
 }

@@ -5,7 +5,16 @@ struct GoogleHealthSettingsView: View {
     @State private var showDisconnectConfirmation = false
 
     init(model: GoogleHealthConnectionModel? = nil) {
-        _model = State(initialValue: model ?? .live())
+        if let model {
+            _model = State(initialValue: model)
+        } else {
+            #if DEBUG
+            let isUITesting = ProcessInfo.processInfo.arguments.contains("-bite-ui-testing")
+            _model = State(initialValue: isUITesting ? .uiTestDisconnected() : .live())
+            #else
+            _model = State(initialValue: .live())
+            #endif
+        }
     }
 
     var body: some View {
@@ -81,6 +90,7 @@ struct GoogleHealthSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                     Button("Try again") { Task { await model.loadPairedDevices() } }
+                        .frame(minHeight: 44)
                 }
             case .loaded(let inventory):
                 if inventory.devices.isEmpty {
@@ -178,6 +188,8 @@ struct GoogleHealthSettingsView: View {
             actionButton(model.isSyncing ? "Syncing…" : "Sync now", systemImage: "arrow.triangle.2.circlepath") {
                 Task { await model.syncNow() }
             }
+            .disabled(model.isSyncing)
+            .accessibilityHint(model.isSyncing ? "A sync is already in progress" : "Imports the latest supported Google Health records")
             if let message = model.syncMessage {
                 Text(message)
                     .font(.caption)

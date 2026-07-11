@@ -10,6 +10,8 @@
     "test": "vitest run",
     "db:migrate:check": "node scripts/verify-migrations.mjs",
     "perf:verify": "node scripts/verify-performance.mjs",
+    "science:verify": "node --test scripts/*.test.mjs && node scripts/verify-science-claims.mjs && node scripts/verify-fitbit-acceptance.mjs ../docs/acceptance/fitbit-physical.template.json --template",
+    "device:verify": "node scripts/verify-fitbit-acceptance.mjs",
     "deploy:check": "wrangler deploy --dry-run --outdir .wrangler/release-dry-run",
     "db:migrate:local": "wrangler d1 migrations apply bite_db --local",
     "db:migrate:remote": "wrangler d1 migrations apply bite_db --remote"
