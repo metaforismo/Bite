@@ -12,6 +12,7 @@ struct BiologyView: View {
     @State private var sleepHours: Double?
     @State private var steps: Int = 0
     @State private var healthspanModel = HealthspanTrendModel()
+    @State private var unifiedHealth = UnifiedHealthPresentationModel()
 
     private var phenotypicHistory: [BiologicalAgeSnapshot] {
         let eligible = bioAgeHistory.filter {
@@ -40,6 +41,10 @@ struct BiologyView: View {
                     BiologicalAgeCard(onRefresh: refreshBioAge)
                         .askCoachContext("Explain my clinical Phenotypic Age result, its required inputs, and its limits.")
                     systemsMonitor
+                    UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 6) {
+                        Task { await unifiedHealth.load() }
+                    }
+                    .accessibilityIdentifier("biology.unifiedHealth")
                     if phenotypicHistory.count >= 2 {
                         bioAgeTrend
                     }
@@ -73,7 +78,9 @@ struct BiologyView: View {
             let (s, st) = await (sleepTask, stepsTask)
             sleepHours = s
             steps = st
-            await healthspanModel.load()
+            async let trendLoad: Void = healthspanModel.load()
+            async let presentationLoad: Void = unifiedHealth.load()
+            _ = await (trendLoad, presentationLoad)
         }
     }
 
@@ -118,8 +125,8 @@ struct BiologyView: View {
             }
 
             VStack(spacing: 8) {
-                BiologySystemRow(icon: "moon.zzz.fill", title: "Sleep", detail: "Apple Health primary", status: sleepHours != nil ? "Live" : "Pending", tint: .biteRingSleep)
-                BiologySystemRow(icon: "figure.walk", title: "Activity", detail: "Steps, energy, workouts", status: steps > 0 ? "Live" : "Pending", tint: .biteRingRecovery)
+                BiologySystemRow(icon: "moon.zzz.fill", title: "Sleep", detail: sourceDetail(for: "sleep_core"), status: sourceStatus(for: "sleep_core"), tint: .biteRingSleep)
+                BiologySystemRow(icon: "figure.walk", title: "Activity", detail: sourceDetail(for: "steps"), status: sourceStatus(for: "steps"), tint: .biteRingRecovery)
                 BiologySystemRow(icon: "drop.fill", title: "Blood", detail: "\(bloodCount) markers indexed", status: bloodCount == 0 ? "Needs labs" : "Tracked", tint: .biteRed)
                 BiologySystemRow(icon: "chart.line.uptrend.xyaxis", title: "Metabolic", detail: "\(metabolicCount) markers indexed", status: metabolicCount == 0 ? "Needs labs" : "Tracked", tint: .biteCarbs)
             }
@@ -128,6 +135,19 @@ struct BiologyView: View {
         .background(Color.white, in: RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous).stroke(Color.black.opacity(0.04), lineWidth: 1))
         .biteShadow(.raised)
+    }
+
+    private func sourceDetail(for metricName: String) -> String {
+        guard let metric = unifiedHealth.metric(metricName) else { return "Source selection pending" }
+        if metric.isConflict { return "Sources disagree — not combined" }
+        return metric.selectedSource?.displayName ?? "No source observation"
+    }
+
+    private func sourceStatus(for metricName: String) -> String {
+        guard let metric = unifiedHealth.metric(metricName) else { return "Pending" }
+        if metric.isConflict { return "Conflict" }
+        guard metric.isAvailable else { return "Missing" }
+        return metric.freshness == "fresh" ? "Live" : "Stale"
     }
 
     private func biologyStat(_ label: String, _ value: String, _ color: Color) -> some View {

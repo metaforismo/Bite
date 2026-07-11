@@ -69,6 +69,9 @@ nonisolated struct GoogleHealthConnectionClient: Sendable {
     var sync: @Sendable () async throws -> GoogleHealthSyncDTO = {
         GoogleHealthSyncDTO(results: [], pagesUsed: 0, pageBudget: 0)
     }
+    var fetchPairedDevices: @Sendable () async throws -> PairedHealthDevicesDTO = {
+        PairedHealthDevicesDTO(schemaVersion: 1, status: "fresh", fetchedAt: nil, expiresAt: nil, devices: [])
+    }
 
     static func live(api: BiteAPIClient) -> Self {
         Self(
@@ -91,6 +94,9 @@ nonisolated struct GoogleHealthConnectionClient: Sendable {
             },
             sync: {
                 try await api.postEmpty("/v1/integrations/google-health/sync")
+            },
+            fetchPairedDevices: {
+                try await api.get("/v1/integrations/google-health/devices")
             }
         )
     }

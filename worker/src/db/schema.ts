@@ -142,6 +142,15 @@ export const googleHealthConnections = sqliteTable("google_health_connections", 
   revocationRequestedAt: integer("revocation_requested_at", { mode: "number" }),
 });
 
+// Privacy-minimized cache of Google Health's paired-device inventory. The
+// normalized JSON deliberately excludes hardware addresses and raw payloads.
+export const googleHealthDeviceCaches = sqliteTable("google_health_device_caches", {
+  firebaseUid: text("firebase_uid").primaryKey().references(() => users.firebaseUid),
+  devicesJSON: text("devices_json").notNull(),
+  fetchedAt: integer("fetched_at", { mode: "number" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "number" }).notNull(),
+});
+
 // Durable, resumable fixed-window scans of Google Health v4 raw data. A page
 // token is only valid for the exact same query, so the window bounds remain
 // pinned until the final page has been persisted and reconciled.
@@ -710,6 +719,7 @@ export const tables = {
   healthCivilObservations,
   googleHealthOauthAttempts,
   googleHealthConnections,
+  googleHealthDeviceCaches,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,
   googleHealthSyncQuarantine,

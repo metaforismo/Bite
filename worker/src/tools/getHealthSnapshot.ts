@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { defineTool } from "./types";
+import { buildHealthPresentation } from "../health/health-presentation";
+import { addCivilDays, civilDateAtTimeZone, civilDayBoundaryUtc } from "../health/civil-time";
 
 /**
- * Return the HealthKit snapshot the iOS client supplied with the request.
+ * Return the client snapshot, or a server-selected Apple/Google presentation.
  *
  * The client passes this in the chat request body so the agent has access to
  * up-to-the-minute data without having to round-trip back through the device.
@@ -38,7 +40,9 @@ const Output = z.object({
 export const getHealthSnapshotTool = defineTool({
   name: "getHealthSnapshot",
   description:
-    "Return today's HealthKit snapshot the iOS client included with this turn: resting heart " +
+    "Return today's source-aware health snapshot. Prefer the current iOS snapshot when supplied; " +
+    "otherwise use Bite's unified, revision-aware Apple/Google presentation, which fails closed " +
+    "on unresolved provider or source-lineage conflicts. It can include resting heart " +
     "rate (rhr), 7-day HRV (hrv), last night's sleepHours plus stage minutes (sleepCoreMinutes, " +
     "sleepDeepMinutes, sleepRemMinutes), respiratoryRate, today's steps and activeEnergyKcal, " +
     "latest weightKg/heightCm, 60-day personal baselines (hrvBaseline60d, rhrBaseline60d), and " +
@@ -53,7 +57,28 @@ export const getHealthSnapshotTool = defineTool({
   },
   async run(_args, ctx) {
     if (!ctx.healthSnapshot) {
-      return { available: false, snapshot: {} };
+      try {
+        const row = await ctx.env.DB.prepare("SELECT civil_time_zone_id AS timeZone FROM users WHERE firebase_uid=?")
+          .bind(ctx.uid).first<{ timeZone: string | null }>();
+        if (!row?.timeZone) return { available: false, snapshot: {} };
+        const now = Date.now(), startCivilDate = civilDateAtTimeZone(now, row.timeZone), endCivilDate = addCivilDays(startCivilDate, 1);
+        const startAt = civilDayBoundaryUtc(startCivilDate, row.timeZone), endAt = civilDayBoundaryUtc(endCivilDate, row.timeZone);
+        const unified = await buildHealthPresentation(ctx.env, ctx.uid, { startAt, endAt, startCivilDate, endCivilDate, preferredProviders: [] });
+        const available = unified.metrics.filter((metric) => metric.status === "available" && metric.value !== null);
+        const value = (metric: string) => available.find((item) => item.metric === metric)?.value;
+        const sleepCore = value("sleep_core"), sleepDeep = value("sleep_deep"), sleepRem = value("sleep_rem");
+        const latestPhysicalCapture = available.reduce((latest, item) => Math.max(latest, item.capturedAt ?? 0), 0);
+        const snapshot = SnapshotShape.parse({
+          rhr: value("resting_heart_rate"), hrv: value("hrv_sdnn") ?? value("hrv_rmssd"), steps: value("steps"),
+          activeEnergyKcal: value("active_energy"), weightKg: value("weight"), respiratoryRate: value("respiratory_rate"),
+          sleepCoreMinutes: sleepCore, sleepDeepMinutes: sleepDeep, sleepRemMinutes: sleepRem,
+          sleepHours: [sleepCore, sleepDeep, sleepRem].every((item) => item === undefined) ? undefined : ((sleepCore ?? 0) + (sleepDeep ?? 0) + (sleepRem ?? 0)) / 60,
+          ...(latestPhysicalCapture > 0 ? { capturedAt: new Date(latestPhysicalCapture).toISOString() } : {}),
+          missing: unified.metrics.filter((metric) => metric.status !== "available").map((metric) => metric.metric),
+          sourcePresentationSchemaVersion: 1,
+        });
+        return { available: available.length > 0, snapshot };
+      } catch { return { available: false, snapshot: {} }; }
     }
     // Re-validate against the schema so we don't pass garbage to the model
     // even if the iOS client sent unexpected types.

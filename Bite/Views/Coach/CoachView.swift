@@ -20,6 +20,7 @@ struct CoachView: View {
     @State private var selectedAgentMode: AgentMode = .auto
     @State private var speech = SpeechService()
     @State private var speechError: String?
+    @State private var unifiedHealth = UnifiedHealthPresentationModel()
 
     private var orbState: OrbState {
         guard let chat else { return .idle }
@@ -78,6 +79,7 @@ struct CoachView: View {
                 focusComposerAfterOpen()
             }
         }
+        .task { await unifiedHealth.load() }
         .onChange(of: router.requestedCoachThread?.id) { _, _ in
             ensureChat()
             if let requested = router.requestedCoachThread {
@@ -222,6 +224,10 @@ struct CoachView: View {
                 .foregroundStyle(.biteInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
+            UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 3) {
+                Task { await unifiedHealth.load() }
+            }
+            .accessibilityIdentifier("coach.unifiedHealth")
             agentCapabilityStrip
             Spacer().frame(height: 12)
         }
