@@ -12,7 +12,10 @@ router.get("/health-trends/eligibility", async (c) => {
   if (!uid) return c.json({ error: "unauthorized" }, 401);
   const now = Date.now();
   const windowStart = now - HEALTH_TREND_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
-  const rows = await c.env.DB.prepare(DAILY_FACTS_SQL).bind(uid, windowStart, now).all<DailyHealthFact>();
+  const rows = await c.env.DB.prepare(DAILY_FACTS_SQL).bind(
+    uid, windowStart, now, uid,
+    new Date(windowStart).toISOString().slice(0, 10), new Date(now).toISOString().slice(0, 10)
+  ).all<DailyHealthFact>();
   c.header("Cache-Control", "private, no-store");
   return c.json(await buildHealthTrendEligibility(rows.results, now));
 });
@@ -21,14 +24,38 @@ router.get("/health-trends/eligibility", async (c) => {
 // conflict detection and daily aggregation. High-frequency raw samples never
 // need to be materialized in Worker memory.
 const DAILY_FACTS_SQL = `
-WITH ranked AS (
-  SELECT observation.*,
+WITH physical_ranked AS (
+  SELECT firebase_uid, provider, external_id, provider_field, revision, metric,
+    measurement_protocol, physiological_context, statistic, unit, civil_date,
+    source_origin_id, device_model, provider_algorithm_version, value, deleted,
+    captured_at, missing_reason, quality_flags_json, granularity, physical_start_at, physical_end_at,
     ROW_NUMBER() OVER (
       PARTITION BY firebase_uid, provider, external_id, provider_field
       ORDER BY revision DESC
     ) AS revision_rank
   FROM health_observations AS observation
   WHERE firebase_uid = ? AND physical_start_at >= ? AND physical_start_at < ?
+), civil_ranked AS (
+  SELECT firebase_uid, provider, external_id, provider_field, revision, metric,
+    measurement_protocol, physiological_context, statistic, unit, civil_date,
+    source_origin_id, device_model, provider_algorithm_version, value, deleted,
+    -- Daily records expose no capture instant. This end-of-civil-date value is
+    -- used only for age/freshness ordering; it is never returned as a physical
+    -- measurement timestamp or persisted as one.
+    unixepoch(civil_date || 'T23:59:59Z') * 1000 AS captured_at, missing_reason, quality_flags_json,
+    'daily_aggregate' AS granularity,
+    NULL AS physical_start_at,
+    NULL AS physical_end_at,
+    ROW_NUMBER() OVER (
+      PARTITION BY firebase_uid, provider, external_id, provider_field
+      ORDER BY revision DESC
+    ) AS revision_rank
+  FROM health_civil_observations AS observation
+  WHERE firebase_uid = ? AND civil_date >= ? AND civil_date < ?
+), ranked AS (
+  SELECT * FROM physical_ranked
+  UNION ALL
+  SELECT * FROM civil_ranked
 ), latest AS (
   SELECT *,
     MAX(physical_end_at) OVER (

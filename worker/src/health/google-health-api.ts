@@ -9,7 +9,10 @@ const ResponseSchema = z.object({
   nextPageToken: z.string().max(8_192).optional(),
 }).passthrough();
 
-export const GOOGLE_HEALTH_SYNC_DATA_TYPES = ["steps", "heart-rate", "weight", "body-fat"] as const;
+export const GOOGLE_HEALTH_SYNC_DATA_TYPES = [
+  "steps", "heart-rate", "weight", "body-fat", "sleep",
+  "daily-resting-heart-rate", "daily-heart-rate-variability",
+] as const;
 export type GoogleHealthSyncDataType = (typeof GOOGLE_HEALTH_SYNC_DATA_TYPES)[number];
 
 const fieldByType: Record<GoogleHealthSyncDataType, string> = {
@@ -17,6 +20,11 @@ const fieldByType: Record<GoogleHealthSyncDataType, string> = {
   "heart-rate": "heart_rate.sample_time.physical_time",
   weight: "weight.sample_time.physical_time",
   "body-fat": "body_fat.sample_time.physical_time",
+  // Sleep is the one session type whose list filter is defined on civil end
+  // time. Offsets in each returned session/stage remain authoritative.
+  sleep: "sleep.interval.civil_end_time",
+  "daily-resting-heart-rate": "daily_resting_heart_rate.date",
+  "daily-heart-rate-variability": "daily_heart_rate_variability.date",
 };
 
 export interface GoogleHealthPage {
@@ -71,7 +79,7 @@ export async function fetchGoogleHealthPage(
   let lastRetryAfter: number | null = null;
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const response = await dataFetch(buildListUrl(input), {
+    const response = await dataFetch(buildGoogleHealthListUrl(input), {
       method: "GET",
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
       signal: AbortSignal.timeout(20_000),
@@ -103,7 +111,7 @@ export async function fetchGoogleHealthPage(
   throw new GoogleHealthApiError("transient", true, lastRetryAfter);
 }
 
-function buildListUrl(input: {
+export function buildGoogleHealthListUrl(input: {
   dataType: GoogleHealthSyncDataType;
   windowStartAt: number;
   windowEndAt: number;
@@ -113,10 +121,17 @@ function buildListUrl(input: {
   const url = new URL(`/v4/users/me/dataTypes/${input.dataType}/dataPoints`, API_ORIGIN);
   url.searchParams.set("pageSize", String(Math.min(Math.max(input.pageSize ?? 500, 1), 10_000)));
   const field = fieldByType[input.dataType];
-  url.searchParams.set(
-    "filter",
-    `${field} >= \"${new Date(input.windowStartAt).toISOString()}\" AND ${field} < \"${new Date(input.windowEndAt).toISOString()}\"`
-  );
+  const daily = input.dataType.startsWith("daily-");
+  // Sleep is filtered by civil end time, while checkpoints are physical UTC.
+  // Cover every valid provider offset (-12:00 through +14:00); sync applies
+  // the returned authoritative physical session interval before persistence.
+  const filterStartAt = input.dataType === "sleep" ? input.windowStartAt - 12 * 60 * 60 * 1_000 : input.windowStartAt;
+  const filterEndAt = input.dataType === "sleep" ? input.windowEndAt + 14 * 60 * 60 * 1_000 : input.windowEndAt;
+  // Civil filters accept a date or local date-time, never an RFC3339 instant.
+  const civil = input.dataType === "sleep" || daily;
+  const start = new Date(filterStartAt).toISOString().slice(0, daily ? 10 : civil ? 19 : undefined);
+  const end = new Date(filterEndAt).toISOString().slice(0, daily ? 10 : civil ? 19 : undefined);
+  url.searchParams.set("filter", `${field} >= \"${start}\" AND ${field} < \"${end}\"`);
   if (input.pageToken) url.searchParams.set("pageToken", input.pageToken);
   return url.toString();
 }

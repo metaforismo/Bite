@@ -47,24 +47,88 @@ export class GoogleHealthMappingError extends Error {
   }
 }
 
+export interface GoogleCivilObservationInput {
+  provider: "google_health"; sourceFamily: HealthObservationInput["sourceFamily"];
+  sourceOriginId: string; sourceApp: string; deviceModel: string | null;
+  recordingMethod: HealthObservationInput["recordingMethod"];
+  providerField: string; measurementProtocol: string;
+  physiologicalContext: HealthObservationInput["physiologicalContext"];
+  providerAlgorithmVersion: string | null; externalId: string; revision: number;
+  metric: HealthObservationInput["metric"]; statistic: HealthObservationInput["statistic"];
+  value: number | null; unit: string; civilDate: string; syncedAt: number;
+  missingReason: HealthObservationInput["missingReason"]; deleted: boolean;
+  qualityFlags: HealthObservationInput["qualityFlags"];
+}
+
+export async function mapGoogleHealthCivilDataPoint(
+  dataType: "daily-resting-heart-rate" | "daily-heart-rate-variability", raw: unknown, syncedAt: number
+): Promise<GoogleCivilObservationInput[]> {
+  const base = BaseSchema.safeParse(raw);
+  if (!base.success) throw new GoogleHealthMappingError("invalid_data_point");
+  const common = await commonFields(base.data, syncedAt);
+  const dateSchema = z.object({ year: z.number().int(), month: z.number().int(), day: z.number().int() });
+  const facts: Array<Pick<GoogleCivilObservationInput, "providerField" | "measurementProtocol" | "physiologicalContext" | "providerAlgorithmVersion" | "metric" | "statistic" | "value" | "unit">> = [];
+  let date: string;
+  if (dataType === "daily-resting-heart-rate") {
+    const parsed = z.object({ dailyRestingHeartRate: z.object({ date: dateSchema, beatsPerMinute: Int64Schema,
+      dailyRestingHeartRateMetadata: z.object({ calculationMethod: z.string().optional() }).passthrough().optional(),
+    }).passthrough() }).passthrough().safeParse(raw);
+    if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_resting_heart_rate");
+    date = civilDate(parsed.data.dailyRestingHeartRate.date);
+    const method = parsed.data.dailyRestingHeartRate.dailyRestingHeartRateMetadata?.calculationMethod ?? "UNSPECIFIED";
+    facts.push({ providerField: "dailyRestingHeartRate.beatsPerMinute", measurementProtocol: `google_daily_rhr_${method.toLowerCase()}`,
+      physiologicalContext: method === "WITH_SLEEP" ? "sleep" : "daily", metric: "resting_heart_rate", statistic: "average",
+      value: parsed.data.dailyRestingHeartRate.beatsPerMinute, unit: "bpm", providerAlgorithmVersion: null });
+  } else {
+    const parsed = z.object({ dailyHeartRateVariability: z.object({ date: dateSchema,
+      averageHeartRateVariabilityMilliseconds: z.number().finite().optional(),
+      deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds: z.number().finite().optional(),
+    }).passthrough() }).passthrough().safeParse(raw);
+    if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_hrv");
+    date = civilDate(parsed.data.dailyHeartRateVariability.date);
+    const value = parsed.data.dailyHeartRateVariability;
+    if (value.averageHeartRateVariabilityMilliseconds !== undefined) facts.push({
+      providerField: "dailyHeartRateVariability.averageHeartRateVariabilityMilliseconds", measurementProtocol: "google_daily_rmssd",
+      physiologicalContext: "daily", metric: "hrv_rmssd", statistic: "average", value: value.averageHeartRateVariabilityMilliseconds,
+      unit: "ms", providerAlgorithmVersion: null,
+    });
+    if (value.deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds !== undefined) facts.push({
+      providerField: "dailyHeartRateVariability.deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds",
+      measurementProtocol: "google_daily_deep_sleep_rmssd", physiologicalContext: "deep_sleep", metric: "hrv_rmssd",
+      statistic: "average", value: value.deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds, unit: "ms", providerAlgorithmVersion: null,
+    });
+    if (facts.length === 0) throw new GoogleHealthMappingError("daily_hrv_has_no_supported_fields");
+  }
+  const id = base.data.name ?? `google-health:${dataType}:${await sha256(`${common.sourceOriginId}\u0000${date}`)}`;
+  return facts.map((fact) => ({ ...common, ...fact, externalId: id, revision: 0, civilDate: date, syncedAt,
+    missingReason: null, deleted: false, qualityFlags: [] }));
+}
+
+function civilDate(value: { year: number; month: number; day: number }): string {
+  const result = `${String(value.year).padStart(4, "0")}-${String(value.month).padStart(2, "0")}-${String(value.day).padStart(2, "0")}`;
+  const parsed = new Date(`${result}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== result) throw new GoogleHealthMappingError("invalid_civil_date");
+  return result;
+}
+
 export async function mapGoogleHealthDataPoint(
   dataType: GoogleHealthSyncDataType,
   raw: unknown,
   syncedAt: number
-): Promise<HealthObservationInput> {
+): Promise<HealthObservationInput[]> {
   const base = BaseSchema.safeParse(raw);
   if (!base.success) throw new GoogleHealthMappingError("invalid_data_point");
   const common = await commonFields(base.data, syncedAt);
-  let candidate: HealthObservationInput;
+  let candidates: HealthObservationInput[] = [];
   switch (dataType) {
     case "steps": {
       const parsed = z.object({ steps: z.object({ interval: IntervalSchema, count: Int64Schema }).passthrough() }).passthrough().safeParse(raw);
       if (!parsed.success) throw new GoogleHealthMappingError("invalid_steps");
-      candidate = intervalObservation(common, parsed.data.steps.interval, {
+      candidates = [intervalObservation(common, parsed.data.steps.interval, {
         providerField: "steps.count", measurementProtocol: "google_raw_interval_count",
         metric: "steps", statistic: "sum", value: parsed.data.steps.count, unit: "count",
         physiologicalContext: "mixed",
-      });
+      })];
       break;
     }
     case "heart-rate": {
@@ -77,38 +141,90 @@ export async function mapGoogleHealthDataPoint(
       const context = parsed.data.heartRate.metadata?.motionContext === "SEDENTARY"
         ? "rest" as const
         : parsed.data.heartRate.metadata?.motionContext === "ACTIVE" ? "awake" as const : "unknown" as const;
-      candidate = sampleObservation(common, parsed.data.heartRate.sampleTime, {
+      candidates = [sampleObservation(common, parsed.data.heartRate.sampleTime, {
         providerField: "heartRate.beatsPerMinute", measurementProtocol: "google_raw_instantaneous_heart_rate",
         metric: "heart_rate", value: parsed.data.heartRate.beatsPerMinute, unit: "bpm",
         physiologicalContext: context,
-      });
+      })];
       break;
     }
     case "weight": {
       const parsed = z.object({ weight: z.object({ sampleTime: SampleTimeSchema, weightGrams: z.number().finite() }).passthrough() }).passthrough().safeParse(raw);
       if (!parsed.success) throw new GoogleHealthMappingError("invalid_weight");
-      candidate = sampleObservation(common, parsed.data.weight.sampleTime, {
+      candidates = [sampleObservation(common, parsed.data.weight.sampleTime, {
         providerField: "weight.weightGrams", measurementProtocol: "google_raw_weight_measurement",
         metric: "weight", value: parsed.data.weight.weightGrams / 1_000, unit: "kg",
         physiologicalContext: "unknown",
-      });
+      })];
       break;
     }
     case "body-fat": {
       const parsed = z.object({ bodyFat: z.object({ sampleTime: SampleTimeSchema, percentage: z.number().finite() }).passthrough() }).passthrough().safeParse(raw);
       if (!parsed.success) throw new GoogleHealthMappingError("invalid_body_fat");
-      candidate = sampleObservation(common, parsed.data.bodyFat.sampleTime, {
+      candidates = [sampleObservation(common, parsed.data.bodyFat.sampleTime, {
         providerField: "bodyFat.percentage", measurementProtocol: "google_raw_body_fat_percentage",
         metric: "body_fat", value: parsed.data.bodyFat.percentage, unit: "percent",
         physiologicalContext: "unknown",
-      });
+      })];
+      break;
+    }
+    case "sleep": {
+      const stage = z.object({
+        startTime: z.string().min(1), startUtcOffset: z.string().min(1),
+        endTime: z.string().min(1), endUtcOffset: z.string().min(1),
+        type: z.enum(["AWAKE", "LIGHT", "DEEP", "REM", "ASLEEP", "RESTLESS"]),
+      }).passthrough();
+      const parsed = z.object({ sleep: z.object({
+        interval: IntervalSchema,
+        stages: z.array(stage).max(10_000).default([]),
+        metadata: z.object({ externalId: z.string().optional(), manuallyEdited: z.boolean().optional() }).passthrough().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_sleep");
+      const mapped: HealthObservationInput[] = [];
+      for (const segment of parsed.data.sleep.stages) {
+        const metric = sleepMetric(segment.type);
+        if (!metric) continue;
+        const value = intervalObservation(common, segment, {
+          providerField: `sleep.stages.${segment.type.toLowerCase()}`,
+          measurementProtocol: "google_raw_sleep_stage_segment",
+          metric, statistic: "duration", value: positiveDurationSeconds(timestamp(segment.startTime), timestamp(segment.endTime)) / 60,
+          unit: "min", physiologicalContext: segment.type === "DEEP" ? "deep_sleep" : "sleep",
+        });
+        value.providerSessionEndAt = timestamp(parsed.data.sleep.interval.endTime);
+        const sessionID = parsed.data.sleep.metadata?.externalId ?? base.data.name;
+        if (sessionID) value.externalId = `google-sleep-stage:${await sha256(JSON.stringify({
+          sessionID, startTime: segment.startTime, endTime: segment.endTime, type: segment.type,
+        }))}`;
+        if (parsed.data.sleep.metadata?.manuallyEdited) {
+          value.qualityFlags = ["manual_entry"];
+        }
+        mapped.push(value);
+      }
+      if (mapped.length === 0) throw new GoogleHealthMappingError("sleep_has_no_supported_stages");
+      candidates = mapped;
       break;
     }
   }
-  const withIdentity = { ...candidate, externalId: await externalId(dataType, base.data.name, candidate) };
-  const validated = validateHealthObservation(withIdentity, syncedAt);
-  if (!validated.success) throw new GoogleHealthMappingError("invalid_normalized_observation");
-  return validated.data;
+  const result: HealthObservationInput[] = [];
+  for (const candidate of candidates) {
+    const withIdentity = candidate.externalId === "pending"
+      ? { ...candidate, externalId: await externalId(dataType, base.data.name, candidate) }
+      : candidate;
+    const validated = validateHealthObservation(withIdentity, syncedAt);
+    if (!validated.success) throw new GoogleHealthMappingError("invalid_normalized_observation");
+    result.push(validated.data);
+  }
+  return result;
+}
+
+function sleepMetric(type: string): HealthObservationInput["metric"] | null {
+  switch (type) {
+    case "LIGHT": case "ASLEEP": case "RESTLESS": return "sleep_core";
+    case "DEEP": return "sleep_deep";
+    case "REM": return "sleep_rem";
+    case "AWAKE": return "sleep_awake";
+    default: return null;
+  }
 }
 
 async function commonFields(base: z.infer<typeof BaseSchema>, syncedAt: number) {
@@ -163,6 +279,7 @@ function intervalObservation(common: Common, interval: z.infer<typeof IntervalSc
   return {
     ...common, ...fields, externalId: "pending", granularity: "interval",
     measurementWindowSeconds: positiveDurationSeconds(start, end),
+    providerSessionEndAt: null,
     physicalStartAt: start, physicalEndAt: end,
     timeZoneStartId: null, timeZoneEndId: null,
     localOffsetStartMinutes: startOffset, localOffsetEndMinutes: endOffset,
@@ -179,6 +296,7 @@ function sampleObservation(common: Common, sampleTime: z.infer<typeof SampleTime
   return {
     ...common, ...fields, externalId: "pending", statistic: "sample", granularity: "sample",
     measurementWindowSeconds: null, physicalStartAt: at, physicalEndAt: at,
+    providerSessionEndAt: null,
     timeZoneStartId: null, timeZoneEndId: null,
     localOffsetStartMinutes: offset, localOffsetEndMinutes: offset,
     civilDate: civilDateAt(at, offset), capturedAt: at,

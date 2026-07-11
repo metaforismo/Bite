@@ -92,10 +92,19 @@ ports, or an unexpected iOS callback scheme.
 
 The initial sync deliberately uses raw `dataPoints.list`, not `:reconcile`,
 because raw points retain `DataSource` device/application/platform lineage.
-Only `steps`, `heart-rate`, `weight`, and `body-fat` are enabled in this slice.
-Google's daily RHR/HRV/SpO2/temperature/respiratory records carry a civil date
-without a physical UTC interval; they remain disabled until the canonical
-schema gains civil-only temporal support. Do not synthesize midnight UTC.
+Enabled physical-time records are `steps`, `heart-rate`, `weight`, `body-fat`
+and sleep-stage segments. Sleep uses Google's documented civil-end list filter,
+widens each query across the complete UTC-12 through UTC+14 civil envelope,
+then admits sessions using the authoritative physical interval returned in the
+row. This prevents timezone and DST boundaries from advancing a watermark past
+an unseen sleep. Stored stage facts retain their provider timestamps and offsets.
+Each stage also retains its parent provider-session end solely for reconciliation,
+so an edit or deletion tombstones every stage of a session even when that sleep
+crosses the checkpoint boundary.
+Daily resting heart rate and daily HRV are stored in the separate
+`health_civil_observations` contract. They carry a user civil date and never a
+synthesized midnight UTC instant. Daily SpO2, temperature and respiratory rate
+remain disabled until their exact field/protocol mappings are implemented.
 
 Disconnect first changes the credential state to `revocation_pending`, which
 is also the database write fence for every sync insert. Only then does it

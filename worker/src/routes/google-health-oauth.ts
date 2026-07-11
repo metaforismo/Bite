@@ -6,6 +6,7 @@ import {
   googleHealthOauthAttempts,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,
+  healthCivilObservations,
   healthObservations,
   users,
 } from "../db/schema";
@@ -161,6 +162,10 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
     await db.delete(healthObservations).where(and(
       eq(healthObservations.firebaseUid, uid),
       eq(healthObservations.provider, "google_health")
+    ));
+    await db.delete(healthCivilObservations).where(and(
+      eq(healthCivilObservations.firebaseUid, uid),
+      eq(healthCivilObservations.provider, "google_health")
     ));
   }
 
