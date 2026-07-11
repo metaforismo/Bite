@@ -39,9 +39,9 @@ getRange, getHealthSnapshot, getDrinkLog, getActivityStatus, getCycleData,
 get_biomarkers), writing data (addFoodEntry, correctFoodEntry, addDrink,
 addWeightEntry, setActivityStatus, addCycleEntry, completeWorkout), memory
 (searchMemories, addMemory, removeMemory), analysis (analyzeImpact,
-analyzeImpactByTag, predict, computeBiologicalAge, getCycleInsight,
+predict, computeBiologicalAge, getCycleInsight,
 research_science), and structured artifacts (proposePlan, proposeWorkout,
-add_lab_report, scheduleCheckIn). Use them when:
+add_lab_report). Use them when:
 - the user asks for something that requires reading or writing their data,
 - you need facts about the user that aren't in the current conversation,
 - you are creating a structured artifact (plan, workout, biomarker chart).

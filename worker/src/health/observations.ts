@@ -66,6 +66,7 @@ export const HealthObservationInputSchema = z.object({
   granularity: z.enum(["sample", "interval", "daily_aggregate"]),
   physicalStartAt: z.number().int().nonnegative(),
   physicalEndAt: z.number().int().nonnegative(),
+  providerSessionEndAt: z.number().int().nonnegative().nullable().default(null),
   timeZoneStartId: z.string().trim().min(1).max(80).nullable().default(null),
   timeZoneEndId: z.string().trim().min(1).max(80).nullable().default(null),
   localOffsetStartMinutes: z.number().int().min(-840).max(840),
@@ -84,6 +85,9 @@ export const HealthObservationInputSchema = z.object({
 }).strict().superRefine((value, ctx) => {
   if (value.physicalEndAt < value.physicalStartAt) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["physicalEndAt"], message: "must_not_precede_start" });
+  }
+  if (value.providerSessionEndAt !== null && value.providerSessionEndAt < value.physicalEndAt) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["providerSessionEndAt"], message: "must_not_precede_child_end" });
   }
   if (value.granularity !== "sample" && value.physicalEndAt === value.physicalStartAt) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["physicalEndAt"], message: "interval_requires_positive_duration" });

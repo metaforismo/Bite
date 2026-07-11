@@ -56,6 +56,7 @@ final class BiteRouter {
     /// instead of waiting for the user to tap Send. Used by file uploads
     /// to kick off analysis automatically. Cleared after consumption.
     var autoSendChatMessage: String?
+    var autoSendChatAttachments: [ChatAttachmentRef] = []
     var modalSheet: ModalSheet?
     var activeWorkoutSession: WorkoutSessionContext?
 

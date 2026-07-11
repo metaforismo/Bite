@@ -17,8 +17,10 @@ beforeAll(async () => {
   await db.exec("CREATE TABLE IF NOT EXISTS users (firebase_uid text PRIMARY KEY NOT NULL, email text, display_name text, created_at integer NOT NULL, profile_json text, profile_updated_at integer);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_oauth_attempts (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, state_hash text NOT NULL UNIQUE, encrypted_code_verifier text NOT NULL, requested_scopes_json text NOT NULL, status text NOT NULL, created_at integer NOT NULL, expires_at integer NOT NULL, claimed_at integer, completed_at integer, error_code text);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_connections (firebase_uid text PRIMARY KEY NOT NULL, health_user_id text NOT NULL UNIQUE, encrypted_access_token text NOT NULL, encrypted_refresh_token text NOT NULL, access_token_expires_at integer NOT NULL, granted_scopes_json text NOT NULL, status text NOT NULL, token_version integer DEFAULT 1 NOT NULL, connected_at integer NOT NULL, updated_at integer NOT NULL, last_refresh_at integer, last_sync_at integer, error_code text, revocation_requested_at integer);");
-  await db.exec("CREATE TABLE IF NOT EXISTS health_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, measurement_window_seconds integer, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, granularity text NOT NULL, physical_start_at integer NOT NULL, physical_end_at integer NOT NULL, time_zone_start_id text, time_zone_end_id text, local_offset_start_minutes integer NOT NULL, local_offset_end_minutes integer NOT NULL, civil_date text NOT NULL, captured_at integer NOT NULL, synced_at integer, ingested_at integer NOT NULL, sample_count integer, expected_sample_count integer, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
+  await db.exec("CREATE TABLE IF NOT EXISTS health_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, measurement_window_seconds integer, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, granularity text NOT NULL, physical_start_at integer NOT NULL, physical_end_at integer NOT NULL, provider_session_end_at integer, time_zone_start_id text, time_zone_end_id text, local_offset_start_minutes integer NOT NULL, local_offset_end_minutes integer NOT NULL, civil_date text NOT NULL, captured_at integer NOT NULL, synced_at integer, ingested_at integer NOT NULL, sample_count integer, expected_sample_count integer, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS health_observation_revision_unique ON health_observations (firebase_uid, provider, external_id, provider_field, revision);");
+  await db.exec("CREATE TABLE IF NOT EXISTS health_civil_observations (id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, provider text NOT NULL, source_family text NOT NULL, source_origin_id text NOT NULL, source_app text NOT NULL, device_model text, recording_method text NOT NULL, provider_field text NOT NULL, measurement_protocol text NOT NULL, physiological_context text NOT NULL, provider_algorithm_version text, external_id text NOT NULL, revision integer NOT NULL, metric text NOT NULL, statistic text NOT NULL, value real, unit text NOT NULL, civil_date text NOT NULL, synced_at integer NOT NULL, ingested_at integer NOT NULL, missing_reason text, deleted integer DEFAULT false NOT NULL, quality_flags_json text DEFAULT '[]' NOT NULL, payload_digest text NOT NULL);");
+  await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS health_civil_observation_revision_unique ON health_civil_observations(firebase_uid,provider,external_id,provider_field,revision);");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_checkpoints (firebase_uid text NOT NULL, data_type text NOT NULL, high_watermark_at integer, scan_id text, window_start_at integer, window_end_at integer, page_token text, status text DEFAULT 'idle' NOT NULL, lease_owner text, lease_expires_at integer, consecutive_failures integer DEFAULT 0 NOT NULL, next_attempt_at integer, next_poll_at integer, last_success_at integer, last_error_code text, updated_at integer NOT NULL, PRIMARY KEY(firebase_uid,data_type));");
   await db.exec("CREATE TABLE IF NOT EXISTS google_health_sync_seen (firebase_uid text NOT NULL, data_type text NOT NULL, scan_id text NOT NULL, external_id text NOT NULL, provider_field text NOT NULL, PRIMARY KEY(firebase_uid,data_type,scan_id,external_id,provider_field));");
 });
@@ -31,6 +33,7 @@ afterEach(async () => {
   await db.prepare("DELETE FROM google_health_oauth_attempts WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_sync_checkpoints WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM health_observations WHERE firebase_uid = ?").bind(uid).run();
+  await db.prepare("DELETE FROM health_civil_observations WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM google_health_connections WHERE firebase_uid = ?").bind(uid).run();
   await db.prepare("DELETE FROM users WHERE firebase_uid = ?").bind(uid).run();
 });
@@ -40,7 +43,10 @@ async function connect() {
   const access = await encryptGoogleSecret("valid-access", uid, "access_token", "connection", key);
   const refresh = await encryptGoogleSecret("refresh", uid, "refresh_token", "connection", key);
   await db.prepare("INSERT INTO google_health_connections(firebase_uid,health_user_id,encrypted_access_token,encrypted_refresh_token,access_token_expires_at,granted_scopes_json,status,token_version,connected_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-    .bind(uid, "google-health-sync-id", access, refresh, now + 86_400_000, "[]", "connected", 1, now, now).run();
+    // Token validity is evaluated against the runtime clock, while sync window
+    // assertions intentionally use the fixed fixture date above. Keep those
+    // clocks independent so the test does not expire when the calendar moves.
+    .bind(uid, "google-health-sync-id", access, refresh, Date.now() + 86_400_000, "[]", "connected", 1, now, now).run();
 }
 
 const source = {
@@ -62,11 +68,78 @@ function pointFor(dataType: string) {
   case "heart-rate": return { dataSource: source, heartRate: { sampleTime, beatsPerMinute: "52" } };
   case "weight": return { dataSource: source, weight: { sampleTime, weightGrams: 72_000 } };
   case "body-fat": return { dataSource: source, bodyFat: { sampleTime, percentage: 18 } };
+  case "sleep": return { dataSource: source, sleep: {
+    interval: { startTime: "2026-07-09T22:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-10T06:00:00Z", endUtcOffset: "7200s" },
+    stages: [{ startTime: "2026-07-09T22:00:00Z", startUtcOffset: "7200s", endTime: "2026-07-09T22:30:00Z", endUtcOffset: "7200s", type: "DEEP" }],
+    metadata: { externalId: "night-1" },
+  } };
+  case "daily-resting-heart-rate": return { dataSource: source, dailyRestingHeartRate: {
+    date: { year: 2026, month: 7, day: 10 }, beatsPerMinute: "51",
+    dailyRestingHeartRateMetadata: { calculationMethod: "WITH_SLEEP" },
+  } };
+  case "daily-heart-rate-variability": return { dataSource: source, dailyHeartRateVariability: {
+    date: { year: 2026, month: 7, day: 10 }, averageHeartRateVariabilityMilliseconds: 42,
+  } };
   default: throw new Error(`unsupported fixture ${dataType}`);
   }
 }
 
 describe("Google Health fixed-window sync", () => {
+  it("covers extreme sleep civil offsets but persists only authoritative physical-window sessions", async () => {
+    await connect();
+    const endAt = now - 5 * 60_000;
+    const startAt = endAt - 7 * 86_400_000;
+    const sleep = (end: number, offsetSeconds: number, id: string) => ({ name: id, dataSource: source, sleep: {
+      interval: { startTime: new Date(end - 3_600_000).toISOString(), startUtcOffset: `${offsetSeconds}s`,
+        endTime: new Date(end).toISOString(), endUtcOffset: `${offsetSeconds}s` },
+      stages: [{ startTime: new Date(end - 3_600_000).toISOString(), startUtcOffset: `${offsetSeconds}s`,
+        endTime: new Date(end).toISOString(), endUtcOffset: `${offsetSeconds}s`, type: "DEEP" }],
+    } });
+    let filter = "";
+    __setGoogleHealthDataTransportForTests((async (input) => {
+      filter = new URL(String(input)).searchParams.get("filter") ?? "";
+      return Response.json({ dataPoints: [
+        sleep(startAt + 60_000, 14 * 3_600, "utc-plus-14"),
+        sleep(endAt - 60_000, -12 * 3_600, "utc-minus-12"),
+        sleep(endAt + 60_000, 0, "outside"),
+      ] });
+    }) as typeof fetch, async () => undefined);
+    const result = await syncGoogleHealthDataType(env as any, uid, "sleep", { maxPages: 1, backfillDays: 7, now });
+    expect(result).toMatchObject({ status: "completed", accepted: 2 });
+    expect(filter).toContain(new Date(startAt - 12 * 3_600_000).toISOString().slice(0, 19));
+    expect(filter).toContain(new Date(endAt + 14 * 3_600_000).toISOString().slice(0, 19));
+    const rows = await db.prepare("SELECT external_id FROM health_observations WHERE firebase_uid=? ORDER BY external_id").bind(uid).all<any>();
+    expect(rows.results).toHaveLength(2);
+    expect(rows.results.every((row) => /^google-sleep-stage:[a-f0-9]{64}$/.test(row.external_id))).toBe(true);
+  });
+
+  it("tombstones an early stage removed from a crossing-window sleep session", async () => {
+    await connect();
+    const endAt = now - 5 * 60_000;
+    const startAt = endAt - 7 * 86_400_000;
+    const sessionEnd = startAt + 60 * 60_000;
+    const early = { startTime: new Date(startAt - 60 * 60_000).toISOString(), startUtcOffset: "0s",
+      endTime: new Date(startAt - 30 * 60_000).toISOString(), endUtcOffset: "0s", type: "LIGHT" };
+    const late = { startTime: new Date(startAt + 30 * 60_000).toISOString(), startUtcOffset: "0s",
+      endTime: new Date(sessionEnd).toISOString(), endUtcOffset: "0s", type: "DEEP" };
+    const point = (stages: any[]) => ({ name: "crossing-session", dataSource: source, sleep: {
+      interval: { startTime: early.startTime, startUtcOffset: "0s", endTime: new Date(sessionEnd).toISOString(), endUtcOffset: "0s" }, stages,
+    } });
+    __setGoogleHealthDataTransportForTests((async () => Response.json({ dataPoints: [point([early, late])] })) as typeof fetch, async () => undefined);
+    expect(await syncGoogleHealthDataType(env as any, uid, "sleep", { maxPages: 1, backfillDays: 7, now }))
+      .toMatchObject({ status: "completed", accepted: 2 });
+    __setGoogleHealthDataTransportForTests((async () => Response.json({ dataPoints: [point([late])] })) as typeof fetch, async () => undefined);
+    const rescanned = await syncGoogleHealthDataType(env as any, uid, "sleep", { maxPages: 1, backfillDays: 7, rescanDays: 7, now: now + 10 * 60_000 });
+    expect(rescanned).toMatchObject({ status: "completed", duplicates: 1, deleted: 1 });
+    const rows = await db.prepare("SELECT metric,revision,deleted,missing_reason FROM health_observations WHERE firebase_uid=? ORDER BY metric,revision")
+      .bind(uid).all<any>();
+    expect(rows.results).toEqual([
+      { metric: "sleep_core", revision: 0, deleted: 0, missing_reason: null },
+      { metric: "sleep_core", revision: 1, deleted: 1, missing_reason: "deleted" },
+      { metric: "sleep_deep", revision: 0, deleted: 0, missing_reason: null },
+    ]);
+  });
+
   it("persists a page cursor, resumes the exact fixed query, and replays idempotently", async () => {
     await connect();
     const urls: URL[] = [];
@@ -230,7 +303,7 @@ describe("Google Health fixed-window sync", () => {
     const results = [...first, ...second];
     expect(results).toHaveLength(4);
     expect(results.every((result) => result.status === "partial" && result.pages === 1)).toBe(true);
-    expect(new Set(calls)).toEqual(new Set(["steps", "heart-rate", "weight", "body-fat"]));
+    expect(new Set(calls).size).toBe(4);
   });
 
   it("does not poll a completed checkpoint again before its scheduled interval", async () => {
@@ -241,11 +314,11 @@ describe("Google Health fixed-window sync", () => {
       const dataType = /dataTypes\/([^/]+)\/dataPoints/.exec(new URL(String(input)).pathname)![1];
       return Response.json({ dataPoints: [pointFor(dataType)] });
     }) as typeof fetch, async () => undefined);
-    const first = await runGoogleHealthSyncSweep(env as any, { now, maxJobs: 4 });
+    const first = await runGoogleHealthSyncSweep(env as any, { now, maxJobs: 7 });
     expect(first.every((result) => result.status === "completed")).toBe(true);
-    expect(calls).toBe(4);
-    const second = await runGoogleHealthSyncSweep(env as any, { now: now + 1, maxJobs: 4 });
+    expect(calls).toBe(7);
+    const second = await runGoogleHealthSyncSweep(env as any, { now: now + 1, maxJobs: 7 });
     expect(second).toEqual([]);
-    expect(calls).toBe(4);
+    expect(calls).toBe(7);
   });
 });

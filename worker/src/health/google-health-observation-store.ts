@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { googleHealthSyncSeen, healthObservations, users } from "../db/schema";
 import { validateHealthObservation, type HealthObservationInput } from "./observations";
@@ -9,6 +9,9 @@ const providerFieldsByType: Record<GoogleHealthSyncDataType, string[]> = {
   "heart-rate": ["heartRate.beatsPerMinute"],
   weight: ["weight.weightGrams"],
   "body-fat": ["bodyFat.percentage"],
+  sleep: ["sleep.stages.awake", "sleep.stages.light", "sleep.stages.deep", "sleep.stages.rem", "sleep.stages.asleep", "sleep.stages.restless"],
+  "daily-resting-heart-rate": [],
+  "daily-heart-rate-variability": [],
 };
 
 export interface GoogleObservationWriteResult {
@@ -98,7 +101,7 @@ export async function recordGoogleScanMembership(
   uid: string,
   dataType: GoogleHealthSyncDataType,
   scanId: string,
-  observations: HealthObservationInput[],
+  observations: Array<{ externalId: string; providerField: string }>,
   fence: GoogleSyncFence
 ): Promise<void> {
   if (observations.length === 0) return;
@@ -149,12 +152,15 @@ export async function tombstoneAbsentGoogleObservations(
     eq(googleHealthSyncSeen.scanId, scanId)
   ));
   const seen = new Set(seenRows.map((row) => chainKey(row.externalId, row.providerField)));
+  const windowField = dataType === "sleep"
+    ? sql<number>`COALESCE(${healthObservations.providerSessionEndAt}, ${healthObservations.physicalEndAt})`
+    : sql<number>`${healthObservations.physicalStartAt}`;
   const rows = await db.select().from(healthObservations).where(and(
     eq(healthObservations.firebaseUid, uid),
     eq(healthObservations.provider, "google_health"),
     inArray(healthObservations.providerField, providerFieldsByType[dataType]),
-    gte(healthObservations.physicalStartAt, windowStartAt),
-    lt(healthObservations.physicalStartAt, windowEndAt)
+    gte(windowField, windowStartAt),
+    lt(windowField, windowEndAt)
   ));
   const latest = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
@@ -231,13 +237,13 @@ async function insertFencedObservations(
         device_model, recording_method, provider_field, measurement_protocol,
         measurement_window_seconds, physiological_context, provider_algorithm_version,
         external_id, revision, metric, statistic, value, unit, granularity,
-        physical_start_at, physical_end_at, time_zone_start_id, time_zone_end_id,
+        physical_start_at, physical_end_at, provider_session_end_at, time_zone_start_id, time_zone_end_id,
         local_offset_start_minutes, local_offset_end_minutes, civil_date, captured_at,
         synced_at, ingested_at, sample_count, expected_sample_count, missing_reason,
         deleted, quality_flags_json, payload_digest
       )
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE EXISTS (
         SELECT 1 FROM google_health_connections
         WHERE firebase_uid = ? AND status = 'connected'
@@ -251,7 +257,7 @@ async function insertFencedObservations(
       row.deviceModel, row.recordingMethod, row.providerField, row.measurementProtocol,
       row.measurementWindowSeconds, row.physiologicalContext, row.providerAlgorithmVersion,
       row.externalId, row.revision, row.metric, row.statistic, row.value, row.unit, row.granularity,
-      row.physicalStartAt, row.physicalEndAt, row.timeZoneStartId, row.timeZoneEndId,
+      row.physicalStartAt, row.physicalEndAt, row.providerSessionEndAt, row.timeZoneStartId, row.timeZoneEndId,
       row.localOffsetStartMinutes, row.localOffsetEndMinutes, row.civilDate, row.capturedAt,
       row.syncedAt, row.ingestedAt, row.sampleCount, row.expectedSampleCount, row.missingReason,
       row.deleted ? 1 : 0, row.qualityFlagsJSON, row.payloadDigest,
@@ -306,6 +312,7 @@ function rowToObservation(row: typeof healthObservations.$inferSelect, syncedAt:
     statistic: row.statistic as HealthObservationInput["statistic"],
     value: null, unit: row.unit, granularity: row.granularity as HealthObservationInput["granularity"],
     physicalStartAt: row.physicalStartAt, physicalEndAt: row.physicalEndAt,
+    providerSessionEndAt: row.providerSessionEndAt,
     timeZoneStartId: row.timeZoneStartId, timeZoneEndId: row.timeZoneEndId,
     localOffsetStartMinutes: row.localOffsetStartMinutes, localOffsetEndMinutes: row.localOffsetEndMinutes,
     civilDate: row.civilDate, capturedAt: row.capturedAt, syncedAt,
@@ -345,6 +352,7 @@ function observationRow(uid: string, value: HealthObservationInput, ingestedAt: 
     metric: value.metric, statistic: value.statistic,
     value: value.value, unit: value.unit, granularity: value.granularity,
     physicalStartAt: value.physicalStartAt, physicalEndAt: value.physicalEndAt,
+    providerSessionEndAt: value.providerSessionEndAt,
     timeZoneStartId: value.timeZoneStartId, timeZoneEndId: value.timeZoneEndId,
     localOffsetStartMinutes: value.localOffsetStartMinutes,
     localOffsetEndMinutes: value.localOffsetEndMinutes,

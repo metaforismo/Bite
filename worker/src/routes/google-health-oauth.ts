@@ -6,9 +6,11 @@ import {
   googleHealthOauthAttempts,
   googleHealthSyncCheckpoints,
   googleHealthSyncSeen,
+  healthCivilObservations,
   healthObservations,
   users,
 } from "../db/schema";
+import { hasActiveDeletion } from "../privacy/barrier";
 import {
   decryptGoogleSecret,
   encryptGoogleSecret,
@@ -161,6 +163,10 @@ googleHealthAuthenticatedRoutes.delete("/integrations/google-health", async (c) 
       eq(healthObservations.firebaseUid, uid),
       eq(healthObservations.provider, "google_health")
     ));
+    await db.delete(healthCivilObservations).where(and(
+      eq(healthCivilObservations.firebaseUid, uid),
+      eq(healthCivilObservations.provider, "google_health")
+    ));
   }
 
   // Page tokens and authoritative-window membership belong to the linked
@@ -213,6 +219,10 @@ googleHealthCallbackRoutes.get("/oauth/google-health/callback", async (c) => {
       .where(eq(googleHealthOauthAttempts.stateHash, stateHash)).limit(1))[0];
     if (!attempt || attempt.expiresAt <= now) return callbackError("invalid_oauth_state");
     attemptID = attempt.id;
+    if (await hasActiveDeletion(c.env, attempt.firebaseUid)) {
+      await finishAttempt(c.env, attempt.id, "cancelled", "account_deletion_in_progress", now);
+      return redirectToApp(c.env, attempt.id, "failed");
+    }
     const claimed = await db.update(googleHealthOauthAttempts).set({
       status: "claimed", claimedAt: now,
     }).where(and(
@@ -278,6 +288,10 @@ googleHealthCallbackRoutes.get("/oauth/google-health/callback", async (c) => {
         ? encryptGoogleSecret(tokens.refreshToken, attempt.firebaseUid, "refresh_token", "connection", c.env.GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY)
         : Promise.resolve(existing!.encryptedRefreshToken),
     ]);
+    if (await hasActiveDeletion(c.env, attempt.firebaseUid)) {
+      await finishAttempt(c.env, attempt.id, "cancelled", "account_deletion_in_progress", now);
+      return redirectToApp(c.env, attempt.id, "failed");
+    }
     const grantedScopes = tokens.grantedScopes ?? [...GOOGLE_HEALTH_SCOPES];
     try {
       if (existing) {

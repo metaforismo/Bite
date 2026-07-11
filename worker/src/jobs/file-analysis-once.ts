@@ -4,6 +4,7 @@ import type { Env } from "../types";
 import type { LLMRouter } from "../llm/router";
 import type { DB } from "../tools/types";
 import { runLabAnalysis } from "./analyze";
+import { hasActiveDeletion } from "../privacy/barrier";
 
 const STALE_ANALYSIS_CLAIM_MS = 5 * 60 * 1000;
 
@@ -29,6 +30,9 @@ export async function analyzeStoredFileOnce(args: {
     id?: string
   ) => void;
 }): Promise<FileAnalysisOutcome> {
+  if (await hasActiveDeletion(args.env, args.uid)) {
+    throw new Error("account_deletion_in_progress");
+  }
   const row = (
     await args.db
       .select()
@@ -76,6 +80,9 @@ export async function analyzeStoredFileOnce(args: {
       title: args.title,
       onThinking: args.onThinking,
     });
+    if (await hasActiveDeletion(args.env, args.uid)) {
+      throw new Error("account_deletion_in_progress");
+    }
     const finalized = await args.db
       .update(files)
       .set({

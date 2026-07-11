@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   ChatBody,
   accumulateToolCallDelta,
+  clientDatePreamble,
   friendlyToolLabel,
   type PendingToolCall,
 } from "../src/routes/chat-stream";
@@ -20,6 +21,7 @@ describe("ChatBody wire contract", () => {
   it("accepts the canonical iOS payload (camelCase keys, ISO snapshot date, lowercase uuid)", () => {
     const payload = {
       text: "I just ate 100g of grilled chicken",
+      clientLocalDate: "2026-06-11",
       healthSnapshot: {
         rhr: 52,
         hrv: 61.5,
@@ -35,13 +37,22 @@ describe("ChatBody wire contract", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("accepts a minimal payload with only text", () => {
+  it("accepts a civil date but remains compatible with older non-food clients", () => {
+    expect(ChatBody.safeParse({ text: "hi", clientLocalDate: "2026-06-11" }).success).toBe(true);
     expect(ChatBody.safeParse({ text: "hi" }).success).toBe(true);
+    expect(ChatBody.safeParse({ text: "hi", clientLocalDate: "11/06/2026" }).success).toBe(false);
+  });
+
+  it("exposes the authoritative client date to the model for relative dates", () => {
+    expect(clientDatePreamble("2026-06-11")).toContain("2026-06-11");
+    expect(clientDatePreamble("2026-06-11")).toContain("yesterday");
+    expect(clientDatePreamble()).toBe("");
   });
 
   it("rejects legacy snake_case keys so contract drift is caught loudly", () => {
     const parsed = ChatBody.safeParse({
       text: "hi",
+      clientLocalDate: "2026-06-11",
       health_snapshot: { rhr: 52 },
     });
     expect(parsed.success).toBe(false);
@@ -52,6 +63,7 @@ describe("ChatBody wire contract", () => {
     // which is why the client lowercases. The schema itself stays permissive.
     const parsed = ChatBody.safeParse({
       text: "hi",
+      clientLocalDate: "2026-06-11",
       attachments: [{ fileId: "7F9C24E5-2C31-4B3A-9D6E-8A1F0B2C3D4E", kind: "pdf" }],
     });
     expect(parsed.success).toBe(true);

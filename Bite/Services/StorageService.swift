@@ -233,6 +233,8 @@ final class StorageService {
                 try FileManager.default.removeItem(at: exportURL)
             }
         }
+        try LocalPrivacyArchiveService.removeTemporaryArchives()
+        try CloudPrivacyService.removeTemporaryArchives()
 
         if let bundleID = Bundle.main.bundleIdentifier {
             userDefaults.removePersistentDomain(forName: bundleID)
@@ -255,7 +257,7 @@ final class StorageService {
     /// profile/nutrition DTOs. This is intentionally not described as a full
     /// account export: SwiftData also contains health, journal, coach, lab,
     /// workout, file, and photo records that need a separate archive format.
-    func exportProfileAndNutritionData() -> Data {
+    func exportProfileAndNutritionData() throws -> Data {
         struct ExportPayload: Codable {
             let format: String
             let included: [String]
@@ -274,7 +276,7 @@ final class StorageService {
             weightEntries: loadWeightEntries(),
             exportDate: Date()
         )
-        return (try? encoder.encode(payload)) ?? Data()
+        return try encoder.encode(payload)
     }
 
     // MARK: - Legacy migration

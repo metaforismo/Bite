@@ -426,11 +426,9 @@ final class CoachChatViewModel {
         case "getCycleData": return "Reading cycle data"
         case "getCycleInsight": return "Analyzing your cycle"
         case "analyzeImpact": return "Analyzing impact"
-        case "analyzeImpactByTag": return "Analyzing habit impact"
-        case "predict": return "Forecasting metrics"
+        case "predict": return "Projecting the logged trend"
         case "computeBiologicalAge": return "Checking the Phenotypic Age panel"
         case "classifyJournalEntry": return "Tagging the journal entry"
-        case "scheduleCheckIn": return "Scheduling a check-in"
         default:
             let words = name
                 .replacingOccurrences(of: "_", with: " ")

@@ -1,13 +1,22 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private struct ArchiveShareItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
     @Binding var userProfile: UserProfile
     @Environment(\.openURL) private var openURL
     @State private var vm: SettingsViewModel?
-    @State private var showExportShare = false
-    @State private var exportData: Data?
+    @State private var localArchiveShareItem: ArchiveShareItem?
+    @State private var localArchiveURLPendingCleanup: URL?
+    @State private var isGeneratingLocalArchive = false
+    @State private var isGeneratingCloudArchive = false
+    @State private var localArchiveError: String?
     @State private var showEraseConfirmation = false
     @State private var showSignOutConfirmation = false
+    @State private var showAccountDeletion = false
     @State private var destructiveActionError: String?
 
     private let appVersion: String = {
@@ -71,6 +80,14 @@ struct SettingsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(destructiveActionError ?? "Please try again.")
+        }
+        .alert("Archive couldn't be created", isPresented: Binding(
+            get: { localArchiveError != nil },
+            set: { if !$0 { localArchiveError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(localArchiveError ?? "Please try again.")
         }
     }
 
@@ -313,11 +330,34 @@ struct SettingsView: View {
 
             Section {
                 Button {
-                    exportData = vm.exportProfileAndNutritionData()
-                    showExportShare = true
+                    Task { await generateLocalPrivacyArchive(with: vm) }
                 } label: {
-                    Label("Export profile & nutrition", systemImage: "square.and.arrow.up")
+                    HStack {
+                        Label("Export local privacy archive", systemImage: "square.and.arrow.up")
+                        Spacer()
+                        if isGeneratingLocalArchive {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel("Creating local privacy archive")
+                        }
+                    }
                 }
+                .disabled(isGeneratingLocalArchive)
+
+                Button {
+                    Task { await generateCloudPrivacyArchive() }
+                } label: {
+                    HStack {
+                        Label("Export cloud account archive", systemImage: "icloud.and.arrow.down")
+                        Spacer()
+                        if isGeneratingCloudArchive {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel("Creating cloud account archive")
+                        }
+                    }
+                }
+                .disabled(isGeneratingCloudArchive || isGeneratingLocalArchive)
 
                 Button(role: .destructive) {
                     showEraseConfirmation = true
@@ -330,10 +370,14 @@ struct SettingsView: View {
                 } label: {
                     Label("Sign out and erase local data", systemImage: "rectangle.portrait.and.arrow.right")
                 }
+
+                Button("Delete Bite account and cloud data", role: .destructive) {
+                    showAccountDeletion = true
+                }
             } header: {
                 Text("Data")
             } footer: {
-                Text("The JSON export includes your profile, food logs, saved foods, and weight entries. Health, journal, coach, lab, workout, files, and photos are not included in this format; erasing local data still removes every local category.")
+                Text("Local export includes all \(BiteModelContainer.userDataModels.count) local models, photos, settings, and widget data. Cloud export separately captures server records and encrypted files. Both verify every entry with SHA-256.")
             }
 
             // Icon picker
@@ -354,10 +398,14 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .sheet(isPresented: $showExportShare) {
-            if let data = exportData {
-                ShareSheet(data: data)
-            }
+        .sheet(item: $localArchiveShareItem, onDismiss: removeSharedLocalArchive) { item in
+            ShareSheet(url: item.url)
+        }
+        .sheet(isPresented: $showAccountDeletion) {
+            AccountDeletionSheet(
+                provider: AuthService.shared.session?.provider ?? .anonymous,
+                finishLocalCleanup: completeDeletedAccountLocalCleanup
+            )
         }
     }
 
@@ -417,17 +465,58 @@ struct SettingsView: View {
             destructiveActionError = error.localizedDescription
         }
     }
+
+    private func generateLocalPrivacyArchive(with vm: SettingsViewModel) async {
+        isGeneratingLocalArchive = true
+        localArchiveError = nil
+        await Task.yield()
+        do {
+            let url = try await vm.generateLocalPrivacyArchive()
+            localArchiveURLPendingCleanup = url
+            localArchiveShareItem = ArchiveShareItem(url: url)
+        } catch {
+            localArchiveError = error.localizedDescription
+        }
+        isGeneratingLocalArchive = false
+    }
+
+    private func generateCloudPrivacyArchive() async {
+        isGeneratingCloudArchive = true
+        localArchiveError = nil
+        do {
+            let url = try await CloudPrivacyService.shared.generateCloudArchive()
+            localArchiveURLPendingCleanup = url
+            localArchiveShareItem = ArchiveShareItem(url: url)
+        } catch {
+            localArchiveError = error.localizedDescription
+        }
+        isGeneratingCloudArchive = false
+    }
+
+    private func completeDeletedAccountLocalCleanup() async throws {
+        guard let vm else {
+            throw BiteAPIError.configuration("Settings are still loading.")
+        }
+        try await vm.eraseAllLocalData {
+            userProfile = .default
+            try AuthService.shared.signOut()
+        }
+    }
+
+    private func removeSharedLocalArchive() {
+        guard let url = localArchiveURLPendingCleanup else { return }
+        try? FileManager.default.removeItem(at: url)
+        localArchiveURLPendingCleanup = nil
+    }
 }
 
 // MARK: - Share Sheet
 
 private struct ShareSheet: UIViewControllerRepresentable {
-    let data: Data
+    let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("bite_profile_nutrition_export.json")
-        try? data.write(to: tempURL)
-        return UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

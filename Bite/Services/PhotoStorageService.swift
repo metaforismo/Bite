@@ -6,6 +6,11 @@ final class PhotoStorageService {
 
     private let photosDirectory: URL
 
+    /// Read-only access for complete privacy archives. Callers must enumerate
+    /// the directory rather than assuming every photo is still referenced by a
+    /// food row (for example, after an interrupted delete).
+    var archiveDirectoryURL: URL { photosDirectory }
+
     private init() {
         let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         photosDirectory = documentsPath.appendingPathComponent("FoodPhotos", isDirectory: true)

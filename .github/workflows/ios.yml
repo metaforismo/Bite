@@ -1,0 +1,49 @@
+name: iOS
+
+on:
+  pull_request:
+    paths:
+      - "Bite/**"
+      - "BiteTests/**"
+      - "BiteUITests/**"
+      - "BiteWidgets/**"
+      - "Bite.xcodeproj/**"
+      - "Info.plist"
+      - "scripts/**"
+      - ".github/workflows/ios.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Bite/**"
+      - "BiteTests/**"
+      - "BiteUITests/**"
+      - "BiteWidgets/**"
+      - "Bite.xcodeproj/**"
+      - "Info.plist"
+      - "scripts/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Environment evidence
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Validate repository configuration
+        run: node scripts/validate-release-config.mjs repository
+      - name: Build app and run unit tests
+        run: scripts/verify-ios.sh

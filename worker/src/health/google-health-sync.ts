@@ -3,11 +3,13 @@ import { drizzle } from "drizzle-orm/d1";
 import { googleHealthConnections, googleHealthSyncCheckpoints } from "../db/schema";
 import type { Env } from "../types";
 import { GoogleConnectionUnavailableError } from "../oauth/google-health-token-store";
+import { hasActiveDeletion } from "../privacy/barrier";
 import {
   fetchGoogleHealthPage, GOOGLE_HEALTH_SYNC_DATA_TYPES, GoogleHealthApiError,
   type GoogleHealthSyncDataType,
 } from "./google-health-api";
-import { GoogleHealthMappingError, mapGoogleHealthDataPoint } from "./google-health-mapper";
+import { GoogleHealthMappingError, mapGoogleHealthCivilDataPoint, mapGoogleHealthDataPoint } from "./google-health-mapper";
+import { persistGoogleCivilObservations, tombstoneAbsentGoogleCivilObservations } from "./google-health-civil-store";
 import {
   clearGoogleScanMembership, persistGoogleObservations,
   recordGoogleScanMembership, tombstoneAbsentGoogleObservations,
@@ -38,6 +40,12 @@ export async function syncGoogleHealthDataType(
   dataType: GoogleHealthSyncDataType,
   options: { maxPages: number; backfillDays: number; rescanDays?: number; now?: number }
 ): Promise<GoogleHealthSyncResult> {
+  if (await hasActiveDeletion(env, uid)) {
+    return {
+      dataType, status: "blocked", pages: 0, accepted: 0,
+      duplicates: 0, deleted: 0, errorCode: "account_deletion_in_progress",
+    };
+  }
   const now = options.now ?? Date.now();
   const db = drizzle(env.DB);
   await db.insert(googleHealthSyncCheckpoints).values({
@@ -99,13 +107,21 @@ export async function syncGoogleHealthDataType(
         windowEndAt: checkpoint.windowEndAt!,
         pageToken: checkpoint.pageToken,
       });
+      const civilType = dataType === "daily-resting-heart-rate" || dataType === "daily-heart-rate-variability";
       const observations = [];
-      for (const raw of page.dataPoints) observations.push(await mapGoogleHealthDataPoint(dataType, raw, now));
+      const civilObservations = [];
+      for (const raw of page.dataPoints) {
+        if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType, raw, now));
+        else if (dataType !== "sleep" || sleepSessionIsInPhysicalWindow(raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
+          observations.push(...await mapGoogleHealthDataPoint(dataType, raw, now));
+        }
+      }
       const fence = { dataType, scanId: checkpoint.scanId!, leaseOwner };
       const writes = await persistGoogleObservations(env.DB, uid, observations, now, fence);
-      accepted += writes.accepted;
-      duplicates += writes.duplicates;
-      await recordGoogleScanMembership(env.DB, uid, dataType, checkpoint.scanId!, observations, fence);
+      const civilWrites = await persistGoogleCivilObservations(env.DB, uid, civilObservations, now, fence);
+      accepted += writes.accepted + civilWrites.accepted;
+      duplicates += writes.duplicates + civilWrites.duplicates;
+      await recordGoogleScanMembership(env.DB, uid, dataType, checkpoint.scanId!, [...observations, ...civilObservations], fence);
       pages += 1;
 
       if (page.nextPageToken) {
@@ -122,9 +138,9 @@ export async function syncGoogleHealthDataType(
         continue;
       }
 
-      deleted = await tombstoneAbsentGoogleObservations(
-        env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence
-      );
+      deleted = civilType
+        ? await tombstoneAbsentGoogleCivilObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence)
+        : await tombstoneAbsentGoogleObservations(env.DB, uid, dataType, checkpoint.scanId!, checkpoint.windowStartAt!, checkpoint.windowEndAt!, now, fence);
       const completed = await db.update(googleHealthSyncCheckpoints).set({
         highWatermarkAt: checkpoint.windowEndAt, scanId: null,
         windowStartAt: null, windowEndAt: null, pageToken: null,
@@ -167,6 +183,17 @@ export async function syncGoogleHealthDataType(
       pages, accepted, duplicates, deleted, errorCode: failure.code,
     };
   }
+}
+
+function sleepSessionIsInPhysicalWindow(raw: unknown, startAt: number, endAt: number): boolean {
+  if (!raw || typeof raw !== "object") throw new GoogleHealthMappingError("invalid_sleep");
+  const sleep = (raw as { sleep?: unknown }).sleep;
+  if (!sleep || typeof sleep !== "object") throw new GoogleHealthMappingError("invalid_sleep");
+  const interval = (sleep as { interval?: unknown }).interval;
+  if (!interval || typeof interval !== "object") throw new GoogleHealthMappingError("invalid_sleep");
+  const end = Date.parse(String((interval as { endTime?: unknown }).endTime ?? ""));
+  if (!Number.isFinite(end)) throw new GoogleHealthMappingError("invalid_sleep_interval");
+  return end >= startAt && end < endAt;
 }
 
 async function releaseLease(database: D1Database, uid: string, dataType: GoogleHealthSyncDataType, owner: string, now: number) {
@@ -237,6 +264,7 @@ export async function runGoogleHealthSyncSweep(
   const results: GoogleHealthSyncResult[] = [];
   for (const job of due.results) {
     if (!GOOGLE_HEALTH_SYNC_DATA_TYPES.includes(job.dataType)) continue;
+    if (await hasActiveDeletion(env, job.firebaseUid)) continue;
     results.push(await syncGoogleHealthDataType(env, job.firebaseUid, job.dataType, {
       maxPages: 1, backfillDays: 42, now,
     }));

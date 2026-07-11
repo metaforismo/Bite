@@ -8,13 +8,14 @@ struct PlusSheet: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var pickerItem: PhotosPickerItem?
-    @State private var showingFilePicker: Bool = false
     @State private var showingLabPicker: Bool = false
     @State private var uploading: Bool = false
     @State private var error: String?
 
+    private static let maximumMealPhotoBytes = 5 * 1024 * 1024
+
     enum Action {
-        case addFiles, healthCheckIn, screenContext, logFood, trainingPlan, impactAnalysis, predictive, labReport
+        case healthCheckIn, logFood, trainingPlan, impactAnalysis, predictive, labReport
     }
 
     private struct Item: Identifiable {
@@ -26,13 +27,11 @@ struct PlusSheet: View {
     }
 
     private let items: [Item] = [
-        .init(systemImage: "paperclip", label: "Add files", sub: "Upload photos, docs, or labs", action: .addFiles),
         .init(systemImage: "heart.fill", label: "Health check-in", sub: "Log how you feel", action: .healthCheckIn),
-        .init(systemImage: "rectangle.dashed", label: "Screen context", sub: "Share what you're looking at", action: .screenContext),
         .init(systemImage: "fork.knife", label: "Log food", sub: "Track a meal or ingredient", action: .logFood),
         .init(systemImage: "figure.run", label: "Training plan", sub: "Build or adjust your plan", action: .trainingPlan),
-        .init(systemImage: "chart.bar.fill", label: "Impact analysis", sub: "See what's driving you", action: .impactAnalysis),
-        .init(systemImage: "chart.line.uptrend.xyaxis", label: "Predictive modeling", sub: "Forecast your progress", action: .predictive),
+        .init(systemImage: "chart.bar.fill", label: "Nutrition summary", sub: "Review your logged intake", action: .impactAnalysis),
+        .init(systemImage: "chart.line.uptrend.xyaxis", label: "Nutrition trend", sub: "Project a logged macro trend", action: .predictive),
         .init(systemImage: "testtube.2", label: "Lab report", sub: "Upload and analyze labs", action: .labReport),
     ]
 
@@ -55,10 +54,6 @@ struct PlusSheet: View {
             }
         }
         .background(Color.white)
-        .photosPicker(isPresented: .constant(false), selection: $pickerItem, matching: .images)
-        .fileImporter(isPresented: $showingFilePicker, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: false) { result in
-            handle(fileImport: result, isLab: false)
-        }
         .fileImporter(isPresented: $showingLabPicker, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: false) { result in
             handle(fileImport: result, isLab: true)
         }
@@ -102,22 +97,18 @@ struct PlusSheet: View {
     private var photoStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button {} label: {
+                PhotosPicker(selection: $pickerItem, matching: .images) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color(hex: 0xF0EFEE))
+                            .fill(.gray.opacity(0.12))
                         Image(systemName: "camera.fill")
                             .font(.system(size: 22, weight: .regular))
-                            .foregroundStyle(.biteInkMuted)
+                            .foregroundStyle(.secondary)
                     }
                     .frame(width: 70, height: 70)
                 }
                 .buttonStyle(.plain)
-                ForEach(0..<4, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(samplePattern(for: i))
-                        .frame(width: 70, height: 70)
-                }
+                .accessibilityLabel("Choose a meal photo")
             }
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
@@ -163,8 +154,6 @@ struct PlusSheet: View {
 
     private func handle(action: Action) {
         switch action {
-        case .addFiles:
-            showingFilePicker = true
         case .labReport:
             showingLabPicker = true
         case .logFood:
@@ -173,17 +162,15 @@ struct PlusSheet: View {
         case .healthCheckIn:
             router.closePlusSheet()
             router.prefilledChatPrompt = "How are you feeling? Log a quick health check-in for me."
-        case .screenContext:
-            router.closePlusSheet()
         case .trainingPlan:
             router.closePlusSheet()
             router.prefilledChatPrompt = "Build me a 4-week training plan"
         case .impactAnalysis:
             router.closePlusSheet()
-            router.prefilledChatPrompt = "Run an impact analysis on my recovery this week"
+            router.prefilledChatPrompt = "Analyze my logged protein intake over the last 14 days"
         case .predictive:
             router.closePlusSheet()
-            router.prefilledChatPrompt = "Forecast my HRV and sleep for the next 7 days"
+            router.prefilledChatPrompt = "Project my logged protein trend for the next 7 days"
         }
     }
 
@@ -194,14 +181,24 @@ struct PlusSheet: View {
             defer { url.stopAccessingSecurityScopedResource() }
             let data = try Data(contentsOf: url)
             if url.pathExtension.lowercased() == "pdf" {
-                uploadAndAnalyze(data: data, kind: .pdf, displayName: url.lastPathComponent)
+                uploadAndRoute(
+                    data: data,
+                    kind: .pdf,
+                    displayName: url.lastPathComponent,
+                    analyzeAsLab: isLab
+                )
             } else {
                 guard let image = UIImage(data: data),
                       let jpeg = image.jpegData(compressionQuality: 0.9)
                 else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
-                uploadAndAnalyze(data: jpeg, kind: .image, displayName: normalizedJPEGName(url.lastPathComponent))
+                uploadAndRoute(
+                    data: jpeg,
+                    kind: .image,
+                    displayName: normalizedJPEGName(url.lastPathComponent),
+                    analyzeAsLab: isLab
+                )
             }
         } catch {
             self.error = error.localizedDescription
@@ -211,11 +208,16 @@ struct PlusSheet: View {
     private func handlePhotoPick(_ item: PhotosPickerItem) async {
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return }
-            guard let image = UIImage(data: data),
-                  let jpeg = image.jpegData(compressionQuality: 0.9)
-            else { throw CocoaError(.fileReadCorruptFile) }
+            guard let image = UIImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+            let jpeg = try Self.mealPhotoData(image)
             await MainActor.run {
-                uploadAndAnalyze(data: jpeg, kind: .image, displayName: "photo.jpg")
+                uploadAndRoute(
+                    data: jpeg,
+                    kind: .image,
+                    displayName: "photo.jpg",
+                    analyzeAsLab: false,
+                    prompt: "Log this attached meal photo. Ask me for the portion or ingredients if the image is ambiguous."
+                )
             }
         } catch {
             await MainActor.run { self.error = error.localizedDescription }
@@ -227,7 +229,28 @@ struct PlusSheet: View {
         return "\(stem.isEmpty ? "image" : stem).jpg"
     }
 
-    private func uploadAndAnalyze(data: Data, kind: FileKind, displayName: String) {
+    private static func mealPhotoData(_ image: UIImage) throws -> Data {
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > 2048 ? 2048 / longest : 1
+        let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
+        guard let data = resized.jpegData(compressionQuality: 0.82) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard data.count <= maximumMealPhotoBytes else {
+            throw FileUploadValidationError.tooLarge(maximumBytes: maximumMealPhotoBytes)
+        }
+        return data
+    }
+
+    private func uploadAndRoute(
+        data: Data,
+        kind: FileKind,
+        displayName: String,
+        analyzeAsLab: Bool,
+        prompt: String? = nil
+    ) {
         uploading = true
         error = nil
         Task { @MainActor in
@@ -236,25 +259,20 @@ struct PlusSheet: View {
                 let api = BiteAPIClient(auth: AuthService.shared)
                 let svc = FileUploadService(api: api)
                 let file = try await svc.upload(data: data, kind: kind, displayName: displayName, in: modelContext)
-                _ = try await svc.analyze(fileId: file.id)
+                if analyzeAsLab {
+                    _ = try await svc.analyze(fileId: file.id)
+                }
                 router.closePlusSheet()
-                // Auto-send so Coach starts reading immediately — no extra
-                // tap needed. The user sees thinking_step events streaming
-                // as the worker parses, then the lab_report artifact lands.
-                router.autoSendChatMessage = "Read and explain \(displayName) — what should I know about it?"
+                router.autoSendChatAttachments = [
+                    ChatAttachmentRef(fileId: file.id, kind: kind == .pdf ? "pdf" : "image")
+                ]
+                router.autoSendChatMessage = prompt ?? (analyzeAsLab
+                    ? "Read and explain the attached lab report \(displayName)."
+                    : "Review the attached file \(displayName) and ask for context if needed.")
             } catch {
                 self.error = error.localizedDescription
             }
         }
     }
 
-    private func samplePattern(for index: Int) -> Color {
-        let colors = [
-            Color(hex: 0xF4A532),
-            Color(hex: 0x92C77E),
-            Color(hex: 0xFF9F8C),
-            Color(hex: 0x8BB4E8),
-        ]
-        return colors[index % colors.count]
-    }
 }

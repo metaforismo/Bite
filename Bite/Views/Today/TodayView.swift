@@ -56,7 +56,11 @@ struct TodayView: View {
         .task { await refresh() }
         .onChange(of: projection) { _, newValue in writeWidgetSnapshot(projection: newValue) }
         .sheet(isPresented: $showingSleepDetail) {
-            SleepDetailView(router: router, lastNightSleepHours: sleepHours)
+            SleepDetailView(
+                router: router,
+                lastNightSleepHours: sleepHours,
+                sleepTargetHours: Double(userProfile.sleepTargetHours)
+            )
         }
         .sheet(isPresented: $showingSettings) {
             SettingsView(userProfile: $userProfile)

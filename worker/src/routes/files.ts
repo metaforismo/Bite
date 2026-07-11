@@ -13,6 +13,7 @@ import { files, labReports } from "../db/schema";
 import type { AppBindings } from "../types";
 import { LLMRouter } from "../llm/router";
 import { analyzeStoredFileOnce } from "../jobs/file-analysis-once";
+import { hasActiveDeletion } from "../privacy/barrier";
 import { encryptForUser } from "../encryption";
 import {
   FILE_ENCRYPTION_VERSION,
@@ -167,6 +168,12 @@ router.put("/files/:id/upload", async (c) => {
   // Each claim writes a distinct object. A stale worker can therefore never
   // overwrite the object selected by a newer claim.
   const candidateR2Key = `${fileRow.r2Key}/objects/${claimToken}`;
+  if (await hasActiveDeletion(c.env, uid)) {
+    await db.update(files)
+      .set({ uploadState: "pending", uploadStartedAt: null, uploadClaimToken: null })
+      .where(and(eq(files.id, id), eq(files.firebaseUid, uid), eq(files.uploadClaimToken, claimToken)));
+    return c.json({ error: "account_deletion_in_progress" }, 409);
+  }
   try {
     await c.env.FILES.put(candidateR2Key, ciphertext, {
       httpMetadata: { contentType: "application/octet-stream" },
@@ -191,6 +198,11 @@ router.put("/files/:id/upload", async (c) => {
         )
       );
     throw error;
+  }
+
+  if (await hasActiveDeletion(c.env, uid)) {
+    await c.env.FILES.delete(candidateR2Key);
+    return c.json({ error: "account_deletion_in_progress" }, 409);
   }
 
   // Keep finalization separate from the R2 write. If D1 returns an ambiguous

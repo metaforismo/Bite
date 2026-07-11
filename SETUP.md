@@ -1,12 +1,11 @@
 # Bite — environment setup
 
-Three blockers exist between this codebase and a clean `xcodebuild build_sim`.
-None are code bugs; all need one-time Xcode UI / wrangler steps.
+The repository contains credential-free CI gates. Production still requires
+Apple, Firebase, Google and Cloudflare provisioning that must not be committed.
 
-## 1. Install the iOS 26.4 simulator runtime
+## 1. Install a simulator runtime matching Xcode
 
-Xcode 26.4.1 ships SDK iOS 26.4 but only iOS 26.2 simulator runtime is
-installed. `actool` (asset-catalog compiler) refuses the version mismatch.
+Install an iOS 26+ runtime compatible with the selected Xcode release.
 
 - Open Xcode → **Settings → Components**.
 - Search "iOS 26.4" → **Get**.
@@ -20,26 +19,10 @@ xcrun simctl list runtimes | grep 26.4
 
 You should see something like `iOS 26.4 (26.4 - 23E…) - …`.
 
-## 2. Add the BiteWidgets extension target
+## 2. Verify the BiteWidgets extension target
 
-The widget Swift sources live in `/BiteWidgets/` but Xcode cannot auto-add
-extension targets (synchronized folders only handle source file inclusion in
-existing targets, not target creation).
-
-1. Open `Bite.xcodeproj` in Xcode.
-2. **File → New → Target…** → choose **Widget Extension** under iOS.
-3. Name it exactly `BiteWidgets`. Embed in `Bite`. Uncheck "Include Live Activity".
-4. After Xcode creates the target, **delete** the boilerplate Swift files it
-   added (the `BiteWidgets/BiteWidgets.swift` template, etc.).
-5. Right-click the new `BiteWidgets` group → **Add Files to "Bite"…** → select
-   every `.swift` file under `/BiteWidgets/` (Bundle, SnapshotProvider, all 5
-   widgets). Confirm **Target Membership** is `BiteWidgets` only.
-6. Select `Bite/Services/WidgetSnapshotService.swift` in the navigator. In the
-   File Inspector → **Target Membership** → also check `BiteWidgets` (the
-   widget extension needs to read the `BiteWidgetSnapshot` struct).
-7. Select the `BiteWidgets` target → **Signing & Capabilities** → `+ Capability
-   → App Groups` → add `group.com.bite.health` (must match `Bite.entitlements`).
-8. Build the widget scheme: **Product → Scheme → BiteWidgets**, then ⌘B.
+The `BiteWidgets` extension target is committed. Verify its App Group matches
+the main app provisioning profile before an archive build.
 
 Verify from CLI:
 
@@ -66,21 +49,23 @@ Backend resources are listed in `worker/wrangler.toml`. First-time setup:
 
 ```bash
 cd worker
-pnpm install
-wrangler login
-wrangler d1 create bite_db                           # paste the id into wrangler.toml
-wrangler vectorize create bite-memories --dimensions=1536 --metric=cosine
-wrangler vectorize create bite-files    --dimensions=1536 --metric=cosine
-wrangler r2 bucket create bite-files
-wrangler secret put OPENROUTER_API_KEY
-wrangler secret put FIREBASE_PROJECT_ID
-wrangler secret put FIREBASE_CLIENT_EMAIL
-wrangler secret put FIREBASE_PRIVATE_KEY              # paste the multi-line PEM
-wrangler secret put FILE_ENCRYPTION_MASTER_KEY        # 32-byte hex
-wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
-wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate 32-byte hex
-pnpm db:migrate:remote
-pnpm deploy
+npm ci
+npx wrangler login
+npx wrangler d1 create bite_db                           # paste the id into wrangler.toml
+npx wrangler vectorize create bite-memories --dimensions=1536 --metric=cosine
+npx wrangler vectorize create bite-files    --dimensions=1536 --metric=cosine
+npx wrangler r2 bucket create bite-files
+npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put FIREBASE_PROJECT_ID
+npx wrangler secret put FIREBASE_CLIENT_EMAIL
+npx wrangler secret put FIREBASE_PRIVATE_KEY              # paste the multi-line PEM
+npx wrangler secret put FILE_ENCRYPTION_MASTER_KEY        # 32-byte hex
+npx wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
+npx wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate 32-byte hex
+npx wrangler secret put PRIVACY_SUBJECT_HMAC_KEY            # independent random 32+ character secret
+npx wrangler secret put ABUSE_HMAC_KEY                      # independent random 32+ character secret
+npm run db:migrate:remote
+npm run deploy
 ```
 
 Google Health also requires a Web application OAuth client, exact production
@@ -95,7 +80,7 @@ unreadable.
 For local dev:
 
 ```bash
-pnpm dev   # starts on :8787 — matches the iOS Info.plist default
+npm run dev   # starts on :8787 — matches the iOS Info.plist default
 ```
 
 ## 5. Firebase iOS SDK
@@ -109,3 +94,15 @@ extension target and out of source control).
 Provision the App ID and signing profile with **Sign in with Apple**. Bite
 fails closed when Firebase configuration is missing; there is no unsigned
 development login fallback.
+
+## 6. Release verification
+
+Run the credential-free source gate with:
+
+```bash
+scripts/release-preflight.sh repository
+```
+
+Before deployment, follow [`docs/release-runbook.md`](docs/release-runbook.md).
+Its production validator requires protected environment values and the Firebase
+plist path, while PR CI intentionally requires no credentials.

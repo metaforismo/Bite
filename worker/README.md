@@ -48,6 +48,8 @@ wrangler secret put FIREBASE_PRIVATE_KEY            # paste the PEM with \n esca
 wrangler secret put FILE_ENCRYPTION_MASTER_KEY      # `openssl rand -hex 32`
 wrangler secret put GOOGLE_HEALTH_CLIENT_SECRET
 wrangler secret put GOOGLE_HEALTH_TOKEN_ENCRYPTION_KEY # separate `openssl rand -hex 32`
+wrangler secret put PRIVACY_SUBJECT_HMAC_KEY          # independent `openssl rand -hex 32`
+wrangler secret put ABUSE_HMAC_KEY                    # another independent `openssl rand -hex 32`
 ```
 
 Set a non-secret key label in `wrangler.toml` (for example
@@ -115,6 +117,13 @@ pnpm deploy
 - `GET  /v1/integrations/google-health` — authoritative connection and granted-scope status
 - `POST /v1/integrations/google-health/sync` — bounded, resumable raw-v4 backfill/incremental scan
 - `DELETE /v1/integrations/google-health?deleteImportedData=true` — revoke and optionally delete imports
+- `POST /v1/privacy/exports` — create an idempotent, encrypted, resumable cloud export job
+- `GET  /v1/privacy/exports/:id` — poll export state
+- `GET  /v1/privacy/exports/:id/manifest` — download the authenticated checksum manifest
+- `GET  /v1/privacy/exports/:id/entries/:entryId` — download and integrity-check one archive entry
+- `DELETE /v1/privacy/exports/:id` — remove an export before its automatic 24-hour expiry
+- `POST /v1/privacy/account-deletions` — create a recently authenticated account-erasure job
+- `GET  /v1/privacy/account-deletions/:id` — advance and poll resumable erasure
 - `GET  /oauth/google-health/callback` — fixed public Google OAuth callback; never accepts a client redirect
 
 All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …` header.
@@ -125,6 +134,12 @@ All `/v1/*` routes require a Firebase ID token in the `Authorization: Bearer …
 - File uploads are validated and encrypted before R2 with a per-user AES-256-GCM key derived from `FILE_ENCRYPTION_MASTER_KEY` via HKDF-SHA256 (`src/encryption.ts`). File ID and MIME type are authenticated as AAD, and SHA-256 plus plaintext length are verified after decryption. Rotation supports one previous key while objects are re-encrypted.
 - Upload and lab-analysis claims are atomically fenced in D1. Every upload claim writes a distinct R2 object and only the winning claim can publish its key; repeated REST or Coach analysis requests reuse the completed report or return `analyzing` instead of starting another paid model call.
 - Google OAuth credentials use a separate master key, purpose/context-bound HKDF, AES-256-GCM, one-use state, PKCE S256, and token-version compare-and-swap. See [`docs/google-health-oauth-setup.md`](../docs/google-health-oauth-setup.md).
-- Google sync reads raw `dataPoints.list` pages so source app/device/platform provenance is retained. The implemented mapper supports physical-time `steps`, `heart-rate`, `weight`, and `body-fat`; civil-date-only daily types are deliberately excluded until the observation schema can represent them without fabricated UTC timestamps. Page tokens are persisted with fixed window bounds, and absence becomes a tombstone only after every page in that authoritative window has been stored. Real-account staging remains a release gate because Google does not provide a Health API sandbox.
+- Google sync reads raw `dataPoints.list` pages so source app/device/platform provenance is retained. Physical-time `steps`, `heart-rate`, `weight`, `body-fat`, and sleep-stage segments retain provider timestamps and offsets. Daily resting heart rate and daily HRV use a separate civil-only table because Google supplies a user date, not an instant; Bite never invents midnight UTC. Page tokens are persisted with fixed window bounds, and absence becomes a tombstone only after every page in that authoritative window has been stored. Real-account staging remains a release gate because Google does not provide a Health API sandbox.
 - A minute cron gives each due Google checkpoint one page per fair sweep (16 jobs maximum), while completed streams wait 15 minutes before polling again and retry-limited streams honor their stored backoff. Observation and membership inserts are fenced by both the connected credential state and the exact scan lease, so disconnect-and-delete wins over an in-flight provider response.
+- Privacy creation requests require `Idempotency-Key`; account deletion also requires a non-anonymous Firebase token with `auth_time` no more than five minutes old. `PRIVACY_SUBJECT_HMAC_KEY` must be an independent secret of at least 32 characters. The minute cron advances bounded jobs; the daily cron expires cloud export objects after 24 hours.
+- Privacy exports are encrypted at rest and expose plaintext only through authenticated, `no-store` downloads whose byte length and SHA-256 are rechecked. Google token/PKCE ciphertext, page tokens, claim tokens, storage keys and internal leases are never exported.
+- The deletion receipt is intentionally retained without a raw Firebase UID after completion. Real Google revocation, Firebase deletion, historical Vectorize contents and large R2 prefixes remain staging release gates; local tests cannot certify those external systems.
+- Keep `LEGACY_FILE_VECTOR_AUDIT_COMPLETE="false"` until the deployed file-vector index has been audited or rebuilt after migration 0011. Account deletion returns `503 legacy_file_vector_audit_required` while this gate is closed.
 - The LLM router (`src/llm/router.ts`) maps `cheap`/`vision` flags to OpenRouter model ids; pass `model:` to override explicitly.
+- Request admission uses atomic D1 fixed-window counters. Subjects are HMAC-pseudonymized with `ABUSE_HMAC_KEY`; raw IP addresses and Firebase UIDs are never stored in the counter table. Public edge traffic is limited to 180 requests/minute per IP, authenticated traffic to 120/minute per user, and paid chat/file-upload/file-analysis/manual-sync operations to 20/minute per user. A counter failure returns `503` instead of silently bypassing the security boundary. Keep `ABUSE_RATE_LIMIT_ENABLED="true"` in every deployed environment.
+- Every response includes a server-generated `X-Request-ID`. Structured logs contain only that ID, method, normalized route template, status, low-cardinality outcome and latency. Never add request/query bodies, authorization values, email, raw IP, Firebase UID, health values, filenames, prompts or provider identifiers to edge logs.

@@ -10,6 +10,7 @@
  */
 
 import type { OpenAIToolSpec, ToolContext, ToolDefinition } from "./types";
+import { logOperationalError } from "../observability";
 
 import { getProfileTool } from "./getProfile";
 import { getDayLogTool } from "./getDayLog";
@@ -20,7 +21,6 @@ import { correctFoodEntryTool } from "./correctFoodEntry";
 import { searchMemoriesTool } from "./searchMemories";
 import { addMemoryTool } from "./addMemory";
 import { removeMemoryTool } from "./removeMemory";
-import { scheduleCheckInTool } from "./scheduleCheckIn";
 import { analyzeImpactTool } from "./analyzeImpact";
 import { predictTool } from "./predict";
 import { proposeWorkoutTool } from "./proposeWorkout";
@@ -37,7 +37,6 @@ import { getCycleInsightTool } from "./getCycleInsight";
 import { completeWorkoutTool } from "./completeWorkout";
 import { computeBiologicalAgeTool } from "./computeBiologicalAge";
 import { classifyJournalEntryTool } from "./classifyJournalEntry";
-import { analyzeImpactByTagTool } from "./analyzeImpactByTag";
 import { addWeightEntryTool } from "./addWeightEntry";
 import { researchScienceTool } from "./researchScience";
 
@@ -53,7 +52,6 @@ export const ALL_TOOLS: ToolDefinition<any, any>[] = [
   searchMemoriesTool,
   addMemoryTool,
   removeMemoryTool,
-  scheduleCheckInTool,
   analyzeImpactTool,
   predictTool,
   proposeWorkoutTool,
@@ -71,7 +69,6 @@ export const ALL_TOOLS: ToolDefinition<any, any>[] = [
   completeWorkoutTool,
   computeBiologicalAgeTool,
   classifyJournalEntryTool,
-  analyzeImpactByTagTool,
   addWeightEntryTool,
   researchScienceTool,
 ];
@@ -176,7 +173,7 @@ export class ToolRegistry {
     try {
       result = await tool.run(inputCheck.data, ctx);
     } catch (err) {
-      console.error(`[tools] ${name} threw`, err);
+      logOperationalError("error", "tool_execution_failed", { tool: name }, err);
       return {
         tool: name,
         output: { error: (err as Error).message ?? "tool_failed" },
@@ -187,7 +184,7 @@ export class ToolRegistry {
 
     const outputCheck = tool.output.safeParse(result);
     if (!outputCheck.success) {
-      console.error(`[tools] ${name} returned invalid output`, outputCheck.error);
+      logOperationalError("error", "tool_output_invalid", { tool: name });
       return {
         tool: name,
         output: {

@@ -45,7 +45,7 @@ struct LogSheet: View {
             Row(
                 icon: "moon.stars.fill",
                 title: "Sleep",
-                subtitle: "Bedtime, wake, smart alarm",
+                subtitle: "Bedtime, wake, wake alarm",
                 tint: .biteFat,
                 action: { router.closeLogSheet(); router.openModal(.smartAlarm) }
             ),
