@@ -23,6 +23,11 @@ nonisolated struct UnifiedHealthSourceDTO: Decodable, Equatable, Sendable {
     let sourceApp: String?
     let deviceModel: String?
     let recordingMethod: String?
+    let measurementProtocol: String?
+    let physiologicalContext: String?
+    let providerAlgorithmVersion: String?
+    let providerMetadata: [String: HealthObservationMetadataValue]?
+    let qualityFlags: [String]?
 
     var displayName: String {
         if let deviceModel, !deviceModel.isEmpty { return deviceModel }
@@ -41,6 +46,11 @@ nonisolated struct UnifiedHealthCandidateDTO: Decodable, Equatable, Sendable {
     let sourceApp: String?
     let deviceModel: String?
     let recordingMethod: String?
+    let measurementProtocol: String?
+    let physiologicalContext: String?
+    let providerAlgorithmVersion: String?
+    let providerMetadata: [String: HealthObservationMetadataValue]?
+    let qualityFlags: [String]?
     let value: Double?
     let unit: String
     let capturedAt: Int64?
@@ -79,6 +89,30 @@ nonisolated struct UnifiedHealthMetricDTO: Decodable, Equatable, Identifiable, S
         return value.rounded() == value
             ? value.formatted(.number.precision(.fractionLength(0)))
             : value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+nonisolated enum UnifiedHealthMetricOrdering: Sendable {
+    case server
+    case todayVitals
+    case physiology
+
+    func apply(to metrics: [UnifiedHealthMetricDTO]) -> [UnifiedHealthMetricDTO] {
+        guard self != .server else { return metrics }
+        let priority: [String]
+        switch self {
+        case .server: priority = []
+        case .todayVitals:
+            priority = ["resting_heart_rate", "hrv_rmssd", "hrv_sdnn", "respiratory_rate", "spo2", "skin_temperature_delta", "body_temperature", "basal_body_temperature", "core_body_temperature", "vo2_max"]
+        case .physiology:
+            priority = ["spo2", "respiratory_rate", "resting_heart_rate", "hrv_rmssd", "hrv_sdnn", "skin_temperature_delta", "body_temperature", "basal_body_temperature", "core_body_temperature", "vo2_max"]
+        }
+        let rank = Dictionary(uniqueKeysWithValues: priority.enumerated().map { ($1, $0) })
+        return metrics.sorted {
+            let lhs = rank[$0.metric] ?? Int.max
+            let rhs = rank[$1.metric] ?? Int.max
+            return lhs == rhs ? $0.id < $1.id : lhs < rhs
+        }
     }
 }
 

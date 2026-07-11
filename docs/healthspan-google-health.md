@@ -45,7 +45,19 @@ weight, and body fat. Data is available only after the device syncs through
 Google's app, so every UI must show measurement time and sync freshness.
 
 Bite currently imports physical-time steps, heart rate, weight, body fat and
-sleep-stage segments, plus civil-only daily resting heart rate and daily HRV.
+sleep-stage segments, plus civil-only daily resting heart rate and daily HRV. The production mapper also ingests
+the official intraday HRV, instantaneous and daily sleep SpO2, sleep-stage and daily respiratory rate,
+daily sleep-temperature derivation, run/method-specific/daily VO2 max, and absolute core-body-temperature types.
+Each type retains its documented filter field, physical or civil-time semantics, provider protocol, quality metadata,
+immutable correction revisions and deletion tombstones. A malformed point is quarantined without converting absence
+into deletion.
+
+Temperature semantics are intentionally non-interchangeable: `skin_temperature_delta` is only the nightly skin
+temperature minus Google's documented rolling 30-day median baseline, while `core_body_temperature` is an absolute
+Celsius measurement with its provider measurement location. Daily SpO2 lower and upper values are confidence bounds,
+not observed minimum/maximum values. Daily VO2's provider `estimated` flag remains explicit. Apple SDNN, Google RMSSD,
+Google SDNN, measured VO2, provider-estimated VO2 and all source protocols remain separate facts; the Coach receives
+only a source-attributed structured summary and must not infer diagnosis, Recovery, biological age, or pace of aging.
 The latter live in a separate civil-date model; sync time is not presented as
 measurement time. `DataSource` application, platform, recording method and
 device display name are retained as provenance. A display name is not proof of

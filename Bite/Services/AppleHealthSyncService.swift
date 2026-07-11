@@ -392,6 +392,7 @@ final class AppleHealthSyncService {
             return HKUnit.literUnit(with: .milli)
                 .unitDivided(by: .gramUnit(with: .kilo))
                 .unitDivided(by: .minute())
+        case .bodyTemperature, .basalBodyTemperature: return .degreeCelsius()
         case .weight: return .gramUnit(with: .kilo)
         default: return nil
         }
@@ -407,6 +408,8 @@ final class AppleHealthSyncService {
             (.respiratoryRate, HKQuantityType(.respiratoryRate), .always),
             (.oxygenSaturation, HKQuantityType(.oxygenSaturation), .always),
             (.vo2Max, HKQuantityType(.vo2Max), .always),
+            (.bodyTemperature, HKQuantityType(.bodyTemperature), .always),
+            (.basalBodyTemperature, HKQuantityType(.basalBodyTemperature), .always),
             (.weight, HKQuantityType(.bodyMass), .always),
             (.bodyFat, HKQuantityType(.bodyFatPercentage), .always),
         ]
@@ -471,6 +474,8 @@ final class AppleHealthSyncService {
             .init(id: "respiratory_rate", title: "Respiratory rate", lastReadableSampleAt: state.lastSeenByKind["respiratory_rate"], freshnessLimitHours: 72),
             .init(id: "spo2", title: "Blood oxygen", lastReadableSampleAt: state.lastSeenByKind["spo2"], freshnessLimitHours: 72),
             .init(id: "vo2_max", title: "VO₂ max", lastReadableSampleAt: state.lastSeenByKind["vo2_max"], freshnessLimitHours: 24 * 30),
+            .init(id: "body_temperature", title: "Body temperature", lastReadableSampleAt: state.lastSeenByKind["body_temperature"], freshnessLimitHours: 72),
+            .init(id: "basal_body_temperature", title: "Basal body temperature", lastReadableSampleAt: state.lastSeenByKind["basal_body_temperature"], freshnessLimitHours: 72),
             .init(id: "steps", title: "Steps", lastReadableSampleAt: state.lastSeenByKind["steps"], freshnessLimitHours: 48),
             .init(id: "active_energy", title: "Active energy", lastReadableSampleAt: state.lastSeenByKind["active_energy"], freshnessLimitHours: 48),
             .init(id: "workout_duration", title: "Workouts", lastReadableSampleAt: state.lastSeenByKind["workout_duration"], freshnessLimitHours: 24 * 14),
@@ -512,7 +517,21 @@ final class AppleHealthSyncService {
 
     private func decodeLedgerObservation(_ row: SDAppleHealthObservationLedger?) -> HealthObservationInput? {
         guard let row else { return nil }
-        return try? JSONDecoder().decode(HealthObservationInput.self, from: row.observationData)
+        return Self.decodeLedgerObservationData(row.observationData)
+    }
+
+    static func decodeLedgerObservationData(_ data: Data) -> HealthObservationInput? {
+        if let current = try? JSONDecoder().decode(HealthObservationInput.self, from: data) {
+            return current
+        }
+        // PR15 added providerMetadata to the wire contract. Preserve revision
+        // and deletion lineage from pre-PR15 ledgers by upgrading the local
+        // payload in memory instead of treating an old row as a new sample.
+        guard var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["providerMetadata"] == nil else { return nil }
+        object["providerMetadata"] = [String: Any]()
+        guard let upgraded = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        return try? JSONDecoder().decode(HealthObservationInput.self, from: upgraded)
     }
 
     private func ledgerRows(for keys: [String]) throws -> [String: SDAppleHealthObservationLedger] {

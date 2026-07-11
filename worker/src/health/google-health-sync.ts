@@ -109,12 +109,12 @@ export async function syncGoogleHealthDataType(
         windowEndAt: checkpoint.windowEndAt!,
         pageToken: checkpoint.pageToken,
       });
-      const civilType = dataType === "daily-resting-heart-rate" || dataType === "daily-heart-rate-variability";
+      const civilType = dataType.startsWith("daily-");
       const observations = [];
       const civilObservations = [];
       for (const raw of page.dataPoints) {
         try {
-          if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType, raw, now));
+          if (civilType) civilObservations.push(...await mapGoogleHealthCivilDataPoint(dataType as Extract<GoogleHealthSyncDataType, `daily-${string}`>, raw, now));
           else if (dataType !== "sleep" || sleepSessionIsInPhysicalWindow(raw, checkpoint.windowStartAt!, checkpoint.windowEndAt!)) {
             observations.push(...await mapGoogleHealthDataPoint(dataType, raw, now));
           }

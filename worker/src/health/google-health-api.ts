@@ -12,19 +12,33 @@ const ResponseSchema = z.object({
 export const GOOGLE_HEALTH_SYNC_DATA_TYPES = [
   "steps", "heart-rate", "weight", "body-fat", "sleep",
   "daily-resting-heart-rate", "daily-heart-rate-variability",
+  "heart-rate-variability", "oxygen-saturation", "daily-oxygen-saturation",
+  "respiratory-rate-sleep-summary", "daily-respiratory-rate",
+  "daily-sleep-temperature-derivations", "run-vo2-max", "vo2-max", "daily-vo2-max",
+  "core-body-temperature",
 ] as const;
 export type GoogleHealthSyncDataType = (typeof GOOGLE_HEALTH_SYNC_DATA_TYPES)[number];
 
 const fieldByType: Record<GoogleHealthSyncDataType, string> = {
-  steps: "steps.interval.start_time",
-  "heart-rate": "heart_rate.sample_time.physical_time",
-  weight: "weight.sample_time.physical_time",
-  "body-fat": "body_fat.sample_time.physical_time",
+  steps: "steps.interval.startTime",
+  "heart-rate": "heartRate.sampleTime.physicalTime",
+  weight: "weight.sampleTime.physicalTime",
+  "body-fat": "bodyFat.sampleTime.physicalTime",
   // Sleep is the one session type whose list filter is defined on civil end
   // time. Offsets in each returned session/stage remain authoritative.
-  sleep: "sleep.interval.civil_end_time",
-  "daily-resting-heart-rate": "daily_resting_heart_rate.date",
-  "daily-heart-rate-variability": "daily_heart_rate_variability.date",
+  sleep: "sleep.interval.civilEndTime",
+  "daily-resting-heart-rate": "dailyRestingHeartRate.date",
+  "daily-heart-rate-variability": "dailyHeartRateVariability.date",
+  "heart-rate-variability": "heartRateVariability.sampleTime.physicalTime",
+  "oxygen-saturation": "oxygenSaturation.sampleTime.physicalTime",
+  "daily-oxygen-saturation": "dailyOxygenSaturation.date",
+  "respiratory-rate-sleep-summary": "respiratoryRateSleepSummary.sampleTime.physicalTime",
+  "daily-respiratory-rate": "dailyRespiratoryRate.date",
+  "daily-sleep-temperature-derivations": "dailySleepTemperatureDerivations.date",
+  "run-vo2-max": "runVo2Max.sampleTime.physicalTime",
+  "vo2-max": "vo2Max.sampleTime.physicalTime",
+  "daily-vo2-max": "dailyVo2Max.date",
+  "core-body-temperature": "coreBodyTemperature.sampleTime.physicalTime",
 };
 
 export interface GoogleHealthPage {
@@ -130,7 +144,13 @@ export function buildGoogleHealthListUrl(input: {
   // Civil filters accept a date or local date-time, never an RFC3339 instant.
   const civil = input.dataType === "sleep" || daily;
   const start = new Date(filterStartAt).toISOString().slice(0, daily ? 10 : civil ? 19 : undefined);
-  const end = new Date(filterEndAt).toISOString().slice(0, daily ? 10 : civil ? 19 : undefined);
+  // A daily point represents the entire civil date. The physical checkpoint
+  // normally ends during the current UTC day, so its exclusive date bound
+  // must advance by one day or today's civil fact can never be fetched.
+  const endDate = new Date(filterEndAt);
+  const end = daily
+    ? new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate() + (filterEndAt % 86_400_000 === 0 ? 0 : 1))).toISOString().slice(0, 10)
+    : new Date(filterEndAt).toISOString().slice(0, civil ? 19 : undefined);
   url.searchParams.set("filter", `${field} >= \"${start}\" AND ${field} < \"${end}\"`);
   if (input.pageToken) url.searchParams.set("pageToken", input.pageToken);
   return url.toString();

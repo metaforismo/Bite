@@ -64,6 +64,42 @@ struct AppleHealthObservationTests {
         #expect(observation.value == 97.5)
     }
 
+    @Test func appleBodyTemperatureRemainsAbsoluteCelsius() throws {
+        let observation = try #require(AppleHealthObservationMapper.map(
+            sample(kind: .bodyTemperature, value: 36.7),
+            syncedAt: Self.date("2026-07-10T07:00:00Z")
+        ))
+        #expect(observation.metric == "body_temperature")
+        #expect(observation.unit == "celsius")
+        #expect(observation.value == 36.7)
+        #expect(observation.measurementProtocol == "apple_body_temperature_sample")
+        #expect(observation.providerField == "HKQuantityTypeIdentifierBodyTemperature")
+        #expect(observation.physiologicalContext == "unknown")
+    }
+
+    @Test func basalTemperatureIsAbsoluteAndDistinctByProtocolAndProviderField() throws {
+        let observation = try #require(AppleHealthObservationMapper.map(
+            sample(kind: .basalBodyTemperature, value: 36.4),
+            syncedAt: Self.date("2026-07-10T07:00:00Z")
+        ))
+        #expect(observation.metric == "basal_body_temperature")
+        #expect(observation.unit == "celsius")
+        #expect(observation.value == 36.4)
+        #expect(observation.measurementProtocol == "apple_basal_body_temperature_sample")
+        #expect(observation.providerField == "HKQuantityTypeIdentifierBasalBodyTemperature")
+        #expect(observation.physiologicalContext == "unknown")
+    }
+
+    @Test func implausibleAbsoluteTemperatureIsAnInvalidGap() throws {
+        let observation = try #require(AppleHealthObservationMapper.map(
+            sample(kind: .bodyTemperature, value: 60),
+            syncedAt: Self.date("2026-07-10T07:00:00Z")
+        ))
+        #expect(observation.value == nil)
+        #expect(observation.missingReason == "invalid")
+        #expect(observation.qualityFlags == ["outlier"])
+    }
+
     @Test func sleepUsesMeasuredIntervalAndKeepsStageDistinct() throws {
         let start = Self.date("2026-07-09T23:00:00Z")
         let end = Self.date("2026-07-10T00:30:00Z")
@@ -164,6 +200,23 @@ struct AppleHealthObservationTests {
         let deletion = correction.deletionRevision()
         #expect(deletion.revision == 2)
         #expect((deletion.deleted ? deletion : deletion.deletionRevision()) == deletion)
+    }
+
+    @MainActor
+    @Test func preMetadataLedgerRowsPreserveRevisionLineage() throws {
+        let original = try #require(AppleHealthObservationMapper.map(
+            sample(kind: .restingHeartRate, value: 54),
+            syncedAt: Self.date("2026-07-10T07:00:00Z")
+        ))
+        let encoded = try JSONEncoder().encode(original)
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "providerMetadata")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+
+        let restored = try #require(AppleHealthSyncService.decodeLedgerObservationData(legacy))
+        #expect(restored.externalId == original.externalId)
+        #expect(restored.revision == original.revision)
+        #expect(restored.providerMetadata.isEmpty)
     }
 
     @Test func anchorOnlyAdvancesForAcceptedOrDuplicateRows() {

@@ -39,7 +39,7 @@ struct TodayView: View {
                 date
                 statusPills
                 dashboardSection(projection)
-                UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 4) {
+                UnifiedHealthPresentationCard(phase: unifiedHealth.phase, limit: 4, ordering: .todayVitals) {
                     Task { await unifiedHealth.load() }
                 }
                 .padding(.horizontal, 20)

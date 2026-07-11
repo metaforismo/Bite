@@ -43,6 +43,37 @@ struct UnifiedHealthPresentationTests {
         #expect(metric.hasResolvedSourceDisagreement)
     }
 
+    @Test("Decodes protocol, context, quality, and unknown provider metadata losslessly")
+    func decodesPhysiologyMetadata() throws {
+        let data = Data(#"""
+        {"metric":"skin_temperature_delta","statistic":"average","value":0.4,"unit":"celsius_delta","capturedAt":1720000000000,"civilDate":"2026-07-11","freshness":"fresh","confidence":"high","status":"available","missingReason":null,"selectedSource":{"provider":"google_health","sourceFamily":"fitbit","sourceApp":"Fitbit","deviceModel":"Fitbit Air","recordingMethod":"automatic","measurementProtocol":"google_nightly_skin_temperature_minus_30d_median_baseline","physiologicalContext":"sleep","providerAlgorithmVersion":null,"providerMetadata":{"futureEnum":"FUTURE_VALUE","signalToNoise":2.5,"estimated":true,"optional":null},"qualityFlags":["provider_estimated"]},"candidates":[]}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let metric = try decoder.decode(UnifiedHealthMetricDTO.self, from: data)
+        let source = try #require(metric.selectedSource)
+        #expect(source.measurementProtocol == "google_nightly_skin_temperature_minus_30d_median_baseline")
+        #expect(source.physiologicalContext == "sleep")
+        #expect(source.qualityFlags == ["provider_estimated"])
+        #expect(source.providerMetadata?["futureEnum"] == .string("FUTURE_VALUE"))
+        #expect(source.providerMetadata?["signalToNoise"] == .number(2.5))
+        #expect(source.providerMetadata?["estimated"] == .bool(true))
+        #expect(source.providerMetadata?["optional"] == .null)
+    }
+
+    @Test("Today and Biology physiology ordering is deterministic")
+    func physiologyOrdering() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func metric(_ name: String) throws -> UnifiedHealthMetricDTO {
+            try decoder.decode(UnifiedHealthMetricDTO.self, from: Data(#"{"metric":"\#(name)","statistic":"average","value":1,"unit":"","capturedAt":null,"civilDate":null,"freshness":"fresh","confidence":"high","status":"available","missingReason":null,"selectedSource":null,"candidates":[]}"#.utf8))
+        }
+        let input = try [metric("vo2_max"), metric("basal_body_temperature"), metric("unknown_future_signal"), metric("spo2"), metric("body_temperature"), metric("core_body_temperature"), metric("resting_heart_rate")]
+        #expect(UnifiedHealthMetricOrdering.todayVitals.apply(to: input).map(\.metric) == ["resting_heart_rate", "spo2", "body_temperature", "basal_body_temperature", "core_body_temperature", "vo2_max", "unknown_future_signal"])
+        #expect(UnifiedHealthMetricOrdering.physiology.apply(to: input).map(\.metric) == ["spo2", "resting_heart_rate", "body_temperature", "basal_body_temperature", "core_body_temperature", "vo2_max", "unknown_future_signal"])
+        #expect(UnifiedHealthMetricOrdering.server.apply(to: input).map(\.metric) == input.map(\.metric))
+    }
+
     @Test("Presentation model never converts transport failure into health data")
     @MainActor
     func modelFailureIsUnavailable() async {

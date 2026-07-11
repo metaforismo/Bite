@@ -34,6 +34,7 @@ nonisolated struct HealthObservationInput: Codable, Equatable, Sendable {
     var missingReason: String?
     var deleted: Bool
     var qualityFlags: [String]
+    var providerMetadata: [String: HealthObservationMetadataValue]
 
     var revisionKey: String {
         "\(provider)\u{0}\(externalId)\u{0}\(providerField)\u{0}\(revision)"
@@ -107,6 +108,8 @@ nonisolated enum AppleHealthSampleKind: String, Codable, CaseIterable, Sendable 
     case respiratoryRate
     case oxygenSaturation
     case vo2Max
+    case bodyTemperature
+    case basalBodyTemperature
     case weight
     case bodyFat
     case sleepCore
@@ -125,6 +128,8 @@ nonisolated enum AppleHealthSampleKind: String, Codable, CaseIterable, Sendable 
         case .respiratoryRate: return HKQuantityTypeIdentifier.respiratoryRate.rawValue
         case .oxygenSaturation: return HKQuantityTypeIdentifier.oxygenSaturation.rawValue
         case .vo2Max: return HKQuantityTypeIdentifier.vo2Max.rawValue
+        case .bodyTemperature: return HKQuantityTypeIdentifier.bodyTemperature.rawValue
+        case .basalBodyTemperature: return HKQuantityTypeIdentifier.basalBodyTemperature.rawValue
         case .weight: return HKQuantityTypeIdentifier.bodyMass.rawValue
         case .bodyFat: return HKQuantityTypeIdentifier.bodyFatPercentage.rawValue
         case .sleepCore, .sleepDeep, .sleepREM, .sleepAwake:
@@ -143,6 +148,8 @@ nonisolated enum AppleHealthSampleKind: String, Codable, CaseIterable, Sendable 
         case .respiratoryRate: return "respiratory_rate"
         case .oxygenSaturation: return "spo2"
         case .vo2Max: return "vo2_max"
+        case .bodyTemperature: return "body_temperature"
+        case .basalBodyTemperature: return "basal_body_temperature"
         case .weight: return "weight"
         case .bodyFat: return "body_fat"
         case .sleepCore: return "sleep_core"
@@ -162,6 +169,7 @@ nonisolated enum AppleHealthSampleKind: String, Codable, CaseIterable, Sendable 
         case .respiratoryRate: return "breaths/min"
         case .oxygenSaturation, .bodyFat: return "percent"
         case .vo2Max: return "ml/kg/min"
+        case .bodyTemperature, .basalBodyTemperature: return "celsius"
         case .weight: return "kg"
         case .sleepCore, .sleepDeep, .sleepREM, .sleepAwake, .workout: return "min"
         }
@@ -192,6 +200,8 @@ nonisolated enum AppleHealthSampleKind: String, Codable, CaseIterable, Sendable 
         case .hrvSDNN: return "apple_sdnn_window"
         case .sleepCore, .sleepDeep, .sleepREM, .sleepAwake: return "apple_sleep_stage"
         case .workout: return "apple_workout_duration"
+        case .bodyTemperature: return "apple_body_temperature_sample"
+        case .basalBodyTemperature: return "apple_basal_body_temperature_sample"
         default: return "apple_health_sample"
         }
     }
@@ -255,7 +265,8 @@ nonisolated enum AppleHealthObservationMapper {
             expectedSampleCount: nil,
             missingReason: isPlausible ? nil : "invalid",
             deleted: false,
-            qualityFlags: flags
+            qualityFlags: flags,
+            providerMetadata: [:]
         )
     }
 
@@ -287,6 +298,7 @@ nonisolated enum AppleHealthObservationMapper {
         case .respiratoryRate: return 2...80
         case .oxygenSaturation, .bodyFat: return 0...100
         case .vo2Max: return 1...100
+        case .bodyTemperature, .basalBodyTemperature: return 25...45
         case .weight: return 1...500
         case .sleepCore, .sleepDeep, .sleepREM, .sleepAwake, .workout: return 0...1_500
         }
@@ -300,5 +312,33 @@ nonisolated enum AppleHealthObservationMapper {
         let shifted = date.addingTimeInterval(TimeInterval(offsetMinutes * 60))
         let components = Calendar(identifier: .gregorian).dateComponents(in: TimeZone(secondsFromGMT: 0)!, from: shifted)
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+    }
+}
+
+/// Lossless scalar metadata accepted by the health-observation contract. It is
+/// deliberately not interpreted on-device: unknown provider enum values remain
+/// attributable facts rather than becoming invented semantics.
+nonisolated enum HealthObservationMetadataValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case null
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null }
+        else if let value = try? container.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? container.decode(Double.self) { self = .number(value) }
+        else { self = .string(try container.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
     }
 }

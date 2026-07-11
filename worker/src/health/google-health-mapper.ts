@@ -58,10 +58,11 @@ export interface GoogleCivilObservationInput {
   value: number | null; unit: string; civilDate: string; syncedAt: number;
   missingReason: HealthObservationInput["missingReason"]; deleted: boolean;
   qualityFlags: HealthObservationInput["qualityFlags"];
+  providerMetadata: HealthObservationInput["providerMetadata"];
 }
 
 export async function mapGoogleHealthCivilDataPoint(
-  dataType: "daily-resting-heart-rate" | "daily-heart-rate-variability", raw: unknown, syncedAt: number
+  dataType: Extract<GoogleHealthSyncDataType, `daily-${string}`>, raw: unknown, syncedAt: number
 ): Promise<GoogleCivilObservationInput[]> {
   const base = BaseSchema.safeParse(raw);
   if (!base.success) throw new GoogleHealthMappingError("invalid_data_point");
@@ -80,6 +81,73 @@ export async function mapGoogleHealthCivilDataPoint(
       physiologicalContext: method === "WITH_SLEEP" ? "sleep" : "daily", metric: "resting_heart_rate", statistic: "average",
       value: parsed.data.dailyRestingHeartRate.beatsPerMinute, unit: "bpm", providerAlgorithmVersion: null });
   } else {
+    if (dataType === "daily-oxygen-saturation") {
+      const parsed = z.object({ dailyOxygenSaturation: z.object({ date: dateSchema, averagePercentage: z.number().finite(),
+        lowerBoundPercentage: z.number().finite(), upperBoundPercentage: z.number().finite(), standardDeviationPercentage: z.number().finite().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_oxygen_saturation");
+      date = civilDate(parsed.data.dailyOxygenSaturation.date);
+      const v = parsed.data.dailyOxygenSaturation;
+      if (v.averagePercentage < 0 || v.averagePercentage > 100 || v.lowerBoundPercentage < 0 || v.upperBoundPercentage > 100 ||
+          v.lowerBoundPercentage > v.averagePercentage || v.averagePercentage > v.upperBoundPercentage ||
+          (v.standardDeviationPercentage !== undefined && v.standardDeviationPercentage < 0)) {
+        throw new GoogleHealthMappingError("invalid_daily_oxygen_saturation_semantics");
+      }
+      facts.push({ providerField: "dailyOxygenSaturation.averagePercentage", measurementProtocol: "google_daily_sleep_spo2_average",
+        physiologicalContext: "sleep", metric: "spo2", statistic: "average", value: v.averagePercentage, unit: "percent", providerAlgorithmVersion: null });
+      return civilFacts(common, facts, base.data.name, dataType, date, syncedAt, {
+        lowerConfidenceBoundPercentage: v.lowerBoundPercentage, upperConfidenceBoundPercentage: v.upperBoundPercentage,
+        trailingAverageStandardDeviationPercentage: v.standardDeviationPercentage ?? null,
+      });
+    }
+    if (dataType === "daily-respiratory-rate") {
+      const parsed = z.object({ dailyRespiratoryRate: z.object({ date: dateSchema, breathsPerMinute: z.number().finite() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_respiratory_rate");
+      if (parsed.data.dailyRespiratoryRate.breathsPerMinute < 2 || parsed.data.dailyRespiratoryRate.breathsPerMinute > 80) {
+        throw new GoogleHealthMappingError("invalid_daily_respiratory_rate_semantics");
+      }
+      date = civilDate(parsed.data.dailyRespiratoryRate.date);
+      facts.push({ providerField: "dailyRespiratoryRate.breathsPerMinute", measurementProtocol: "google_daily_main_sleep_respiratory_rate",
+        physiologicalContext: "sleep", metric: "respiratory_rate", statistic: "average", value: parsed.data.dailyRespiratoryRate.breathsPerMinute,
+        unit: "breaths/min", providerAlgorithmVersion: null });
+      return civilFacts(common, facts, base.data.name, dataType, date, syncedAt, {});
+    }
+    if (dataType === "daily-sleep-temperature-derivations") {
+      const parsed = z.object({ dailySleepTemperatureDerivations: z.object({ date: dateSchema, nightlyTemperatureCelsius: z.number().finite(),
+        baselineTemperatureCelsius: z.number().finite().optional(), relativeNightlyStddev30dCelsius: z.number().finite().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_sleep_temperature_derivations");
+      const v = parsed.data.dailySleepTemperatureDerivations; date = civilDate(v.date);
+      if (v.baselineTemperatureCelsius === undefined) throw new GoogleHealthMappingError("sleep_temperature_missing_baseline");
+      if (v.nightlyTemperatureCelsius < 0 || v.nightlyTemperatureCelsius > 50 || v.baselineTemperatureCelsius < 0 ||
+          v.baselineTemperatureCelsius > 50 || (v.relativeNightlyStddev30dCelsius !== undefined && v.relativeNightlyStddev30dCelsius < 0)) {
+        throw new GoogleHealthMappingError("invalid_daily_sleep_temperature_semantics");
+      }
+      facts.push({ providerField: "dailySleepTemperatureDerivations.nightlyTemperatureCelsius-minus-baselineTemperatureCelsius",
+        measurementProtocol: "google_nightly_skin_temperature_minus_30d_median_baseline", physiologicalContext: "sleep",
+        metric: "skin_temperature_delta", statistic: "average", value: v.nightlyTemperatureCelsius - v.baselineTemperatureCelsius,
+        unit: "celsius_delta", providerAlgorithmVersion: null });
+      return civilFacts(common, facts, base.data.name, dataType, date, syncedAt, {
+        nightlyTemperatureCelsius: v.nightlyTemperatureCelsius, baselineTemperatureCelsius: v.baselineTemperatureCelsius,
+        relativeNightlyStddev30dCelsius: v.relativeNightlyStddev30dCelsius ?? null,
+      });
+    }
+    if (dataType === "daily-vo2-max") {
+      const parsed = z.object({ dailyVo2Max: z.object({ date: dateSchema, vo2Max: z.number().finite(), estimated: z.boolean().optional(),
+        cardioFitnessLevel: z.string().max(80).optional(), vo2MaxCovariance: z.number().finite().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_daily_vo2_max");
+      const v = parsed.data.dailyVo2Max; date = civilDate(v.date);
+      if (v.vo2Max < 1 || v.vo2Max > 100 || (v.vo2MaxCovariance !== undefined && v.vo2MaxCovariance < 0)) {
+        throw new GoogleHealthMappingError("invalid_daily_vo2_max_semantics");
+      }
+      facts.push({ providerField: "dailyVo2Max.vo2Max", measurementProtocol: "google_daily_vo2_max", physiologicalContext: "daily",
+        metric: "vo2_max", statistic: "average", value: v.vo2Max, unit: "ml/kg/min", providerAlgorithmVersion: null });
+      return civilFacts(common, facts, base.data.name, dataType, date, syncedAt, {
+        providerEstimated: v.estimated ?? false, cardioFitnessLevel: v.cardioFitnessLevel ?? null, vo2MaxCovariance: v.vo2MaxCovariance ?? null,
+      }, v.estimated ? ["provider_estimated"] : []);
+    }
+    if (dataType !== "daily-heart-rate-variability") throw new GoogleHealthMappingError("unsupported_daily_data_type");
     const parsed = z.object({ dailyHeartRateVariability: z.object({ date: dateSchema,
       averageHeartRateVariabilityMilliseconds: z.number().finite().optional(),
       deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds: z.number().finite().optional(),
@@ -99,9 +167,18 @@ export async function mapGoogleHealthCivilDataPoint(
     });
     if (facts.length === 0) throw new GoogleHealthMappingError("daily_hrv_has_no_supported_fields");
   }
-  const id = base.data.name ?? `google-health:${dataType}:${await sha256(`${common.sourceOriginId}\u0000${date}`)}`;
+  return civilFacts(common, facts, base.data.name, dataType, date, syncedAt, {});
+}
+
+async function civilFacts(common: Awaited<ReturnType<typeof commonFields>>, facts: Array<Pick<GoogleCivilObservationInput,
+  "providerField" | "measurementProtocol" | "physiologicalContext" | "providerAlgorithmVersion" | "metric" | "statistic" | "value" | "unit">>,
+  name: string | undefined, dataType: string, date: string, syncedAt: number, providerMetadata: HealthObservationInput["providerMetadata"],
+  qualityFlags: HealthObservationInput["qualityFlags"] = []): Promise<GoogleCivilObservationInput[]> {
+  const id = name
+    ? name.length <= 256 ? name : `google-name:${await sha256(name)}`
+    : `google-health:${dataType}:${await sha256(`${common.sourceOriginId}\u0000${date}`)}`;
   return facts.map((fact) => ({ ...common, ...fact, externalId: id, revision: 0, civilDate: date, syncedAt,
-    missingReason: null, deleted: false, qualityFlags: [] }));
+    missingReason: null, deleted: false, qualityFlags, providerMetadata }));
 }
 
 function civilDate(value: { year: number; month: number; day: number }): string {
@@ -166,6 +243,85 @@ export async function mapGoogleHealthDataPoint(
         metric: "body_fat", value: parsed.data.bodyFat.percentage, unit: "percent",
         physiologicalContext: "unknown",
       })];
+      break;
+    }
+    case "heart-rate-variability": {
+      const parsed = z.object({ heartRateVariability: z.object({ sampleTime: SampleTimeSchema,
+        rootMeanSquareOfSuccessiveDifferencesMilliseconds: z.number().finite().optional(),
+        standardDeviationMilliseconds: z.number().finite().optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_heart_rate_variability");
+      const v = parsed.data.heartRateVariability;
+      if (v.rootMeanSquareOfSuccessiveDifferencesMilliseconds !== undefined) candidates.push(sampleObservation(common, v.sampleTime, {
+        providerField: "heartRateVariability.rootMeanSquareOfSuccessiveDifferencesMilliseconds", measurementProtocol: "google_intraday_rmssd",
+        metric: "hrv_rmssd", value: v.rootMeanSquareOfSuccessiveDifferencesMilliseconds, unit: "ms", physiologicalContext: "unknown",
+      }));
+      if (v.standardDeviationMilliseconds !== undefined) candidates.push(sampleObservation(common, v.sampleTime, {
+        providerField: "heartRateVariability.standardDeviationMilliseconds", measurementProtocol: "google_intraday_sdnn",
+        metric: "hrv_sdnn", value: v.standardDeviationMilliseconds, unit: "ms", physiologicalContext: "unknown",
+      }));
+      if (candidates.length === 0) throw new GoogleHealthMappingError("heart_rate_variability_has_no_supported_fields");
+      break;
+    }
+    case "oxygen-saturation": {
+      const parsed = z.object({ oxygenSaturation: z.object({ sampleTime: SampleTimeSchema, percentage: z.number().finite() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_oxygen_saturation");
+      candidates = [sampleObservation(common, parsed.data.oxygenSaturation.sampleTime, { providerField: "oxygenSaturation.percentage",
+        measurementProtocol: "google_instantaneous_spo2", metric: "spo2", value: parsed.data.oxygenSaturation.percentage,
+        unit: "percent", physiologicalContext: "unknown" })];
+      break;
+    }
+    case "respiratory-rate-sleep-summary": {
+      const stats = z.object({ breathsPerMinute: z.number().finite().min(2).max(80), standardDeviation: z.number().finite().nonnegative().optional(), signalToNoise: z.number().finite().nonnegative().optional() }).passthrough();
+      const parsed = z.object({ respiratoryRateSleepSummary: z.object({ sampleTime: SampleTimeSchema, fullSleepStats: stats,
+        deepSleepStats: stats.optional(), lightSleepStats: stats.optional(), remSleepStats: stats.optional(),
+      }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_respiratory_rate_sleep_summary");
+      const v = parsed.data.respiratoryRateSleepSummary;
+      for (const [field, protocol, context] of [
+        ["fullSleepStats", "full", "sleep"], ["deepSleepStats", "deep", "deep_sleep"],
+        ["lightSleepStats", "light", "sleep"], ["remSleepStats", "rem", "sleep"],
+      ] as const) {
+        const value = v[field]; if (!value) continue;
+        const observation = sampleObservation(common, v.sampleTime, { providerField: `respiratoryRateSleepSummary.${field}.breathsPerMinute`,
+          measurementProtocol: `google_sleep_respiratory_rate_${protocol}`, metric: "respiratory_rate", value: value.breathsPerMinute,
+          unit: "breaths/min", physiologicalContext: context });
+        observation.statistic = "average";
+        observation.providerMetadata = { standardDeviation: value.standardDeviation ?? null, signalToNoise: value.signalToNoise ?? null };
+        candidates.push(observation);
+      }
+      break;
+    }
+    case "run-vo2-max": {
+      const parsed = z.object({ runVo2Max: z.object({ sampleTime: SampleTimeSchema, runVo2Max: z.number().finite() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_run_vo2_max");
+      candidates = [sampleObservation(common, parsed.data.runVo2Max.sampleTime, { providerField: "runVo2Max.runVo2Max",
+        measurementProtocol: "google_run_vo2_max", metric: "vo2_max", value: parsed.data.runVo2Max.runVo2Max,
+        unit: "ml/kg/min", physiologicalContext: "workout" })];
+      break;
+    }
+    case "vo2-max": {
+      const parsed = z.object({ vo2Max: z.object({ sampleTime: SampleTimeSchema, vo2Max: z.number().finite(), measurementMethod: z.string().max(80).optional() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_vo2_max");
+      const method = parsed.data.vo2Max.measurementMethod ?? "MEASUREMENT_METHOD_UNSPECIFIED";
+      const observation = sampleObservation(common, parsed.data.vo2Max.sampleTime, { providerField: "vo2Max.vo2Max",
+        measurementProtocol: `google_vo2_max_${safeEnum(method)}`, metric: "vo2_max", value: parsed.data.vo2Max.vo2Max,
+        unit: "ml/kg/min", physiologicalContext: "unknown" });
+      observation.providerMetadata = { measurementMethod: method };
+      candidates = [observation];
+      break;
+    }
+    case "core-body-temperature": {
+      const parsed = z.object({ coreBodyTemperature: z.object({ sampleTime: SampleTimeSchema, temperatureCelsius: z.number().finite(),
+        measurementLocation: z.string().max(80).optional(), id: z.string().max(256).optional() }).passthrough() }).passthrough().safeParse(raw);
+      if (!parsed.success) throw new GoogleHealthMappingError("invalid_core_body_temperature");
+      const v = parsed.data.coreBodyTemperature, location = v.measurementLocation ?? "MEASUREMENT_LOCATION_UNSPECIFIED";
+      const observation = sampleObservation(common, v.sampleTime, { providerField: "coreBodyTemperature.temperatureCelsius",
+        measurementProtocol: `google_core_body_temperature_${safeEnum(location)}`, metric: "core_body_temperature", value: v.temperatureCelsius,
+        unit: "celsius", physiologicalContext: "unknown" });
+      observation.providerMetadata = { measurementLocation: location };
+      if (v.id) observation.externalId = `google-core-temperature:${await sha256(`${common.sourceOriginId}\u0000${v.id}`)}`;
+      candidates = [observation];
       break;
     }
     case "sleep": {
@@ -296,6 +452,7 @@ async function commonFields(base: z.infer<typeof BaseSchema>, syncedAt: number) 
     missingReason: null,
     deleted: false,
     qualityFlags: [] as HealthObservationInput["qualityFlags"],
+    providerMetadata: {} as HealthObservationInput["providerMetadata"],
   };
 }
 
@@ -380,4 +537,9 @@ async function sha256(value: string): Promise<string> {
 
 function truncate(value: string, maximum: number): string {
   return value.slice(0, maximum);
+}
+
+function safeEnum(value: string): string {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return normalized.slice(0, 80) || "unspecified";
 }
