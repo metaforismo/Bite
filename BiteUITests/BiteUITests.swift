@@ -34,25 +34,23 @@ final class BiteUITests: XCTestCase {
         account.tap()
 
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
-        let sources = app.buttons["Manage health sources"]
-        XCTAssertTrue(sources.waitForExistence(timeout: 8))
+        let sources = app.descendants(matching: .any)["settings.healthSources"]
         scrollToAndTap(sources)
 
-        let google = app.buttons["Google Health"]
-        XCTAssertTrue(google.waitForExistence(timeout: 8))
-        XCTAssertTrue(google.isHittable)
-        google.tap()
+        let google = app.descendants(matching: .any)["healthSource.googleHealth"]
+        scrollToAndTap(google)
 
         XCTAssertTrue(app.navigationBars["Google Health"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Connect Google Health"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["googleHealth.connect"].waitForExistence(timeout: 8))
     }
 
     private func scrollToAndTap(_ element: XCUIElement, maxSwipes: Int = 8) {
         var remaining = maxSwipes
-        while !element.isHittable && remaining > 0 {
+        while (!element.exists || !element.isHittable) && remaining > 0 {
             app.swipeUp()
             remaining -= 1
         }
+        XCTAssertTrue(element.exists)
         XCTAssertTrue(element.isHittable)
         element.tap()
     }

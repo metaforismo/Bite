@@ -30,7 +30,6 @@ xcodebuild \
   -destination "$DESTINATION" \
   -derivedDataPath "$DERIVED_DATA" \
   -skipPackagePluginValidation \
-  CODE_SIGNING_ALLOWED=NO \
   build-for-testing
 
 xcodebuild \
@@ -44,9 +43,14 @@ xcodebuild \
   test-without-building \
   -only-testing:BiteTests
 
-# UI tests need an installable, ad-hoc-signed simulator app. Run the two
-# deterministic accessibility journeys explicitly; launch performance remains
-# a developer benchmark rather than a merge gate.
+# UI tests need the installable, ad-hoc-signed simulator app produced above.
+# Run each journey serially: parallel UI-test clones contend for simulator and
+# SwiftData resources and obscure which journey failed. Separate result bundles
+# preserve full activities and screenshots in CI diagnostics.
+UI_RESULTS="$DERIVED_DATA/TestResults"
+rm -rf "$UI_RESULTS"
+mkdir -p "$UI_RESULTS"
+
 xcodebuild \
   -project Bite.xcodeproj \
   -scheme Bite \
@@ -54,8 +58,21 @@ xcodebuild \
   -destination "$DESTINATION" \
   -derivedDataPath "$DERIVED_DATA" \
   -skipPackagePluginValidation \
-  test \
-  -only-testing:BiteUITests/BiteUITests/testPrimaryTabsAreReachableAndSelected \
+  -parallel-testing-enabled NO \
+  -resultBundlePath "$UI_RESULTS/PrimaryTabs.xcresult" \
+  test-without-building \
+  -only-testing:BiteUITests/BiteUITests/testPrimaryTabsAreReachableAndSelected
+
+xcodebuild \
+  -project Bite.xcodeproj \
+  -scheme Bite \
+  -configuration Debug \
+  -destination "$DESTINATION" \
+  -derivedDataPath "$DERIVED_DATA" \
+  -skipPackagePluginValidation \
+  -parallel-testing-enabled NO \
+  -resultBundlePath "$UI_RESULTS/GoogleHealthAccessibility.xcresult" \
+  test-without-building \
   -only-testing:BiteUITests/BiteUITests/testGoogleHealthSettingsFlowAtAccessibilityTextSize
 
 xcodebuild \
