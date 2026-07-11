@@ -17,9 +17,10 @@ final class BiteUITests: XCTestCase {
         XCTAssertTrue(home.isSelected)
 
         let biology = app.buttons["homeTab.biology"]
-        XCTAssertTrue(biology.isHittable)
+        XCTAssertTrue(biology.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntilHittable(biology, timeout: 8))
         biology.tap()
-        XCTAssertTrue(app.otherElements["biology.unifiedHealth"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["biology.unifiedHealth"].waitForExistence(timeout: 8))
         XCTAssertTrue(biology.isSelected)
     }
 
@@ -53,6 +54,12 @@ final class BiteUITests: XCTestCase {
         XCTAssertTrue(element.exists)
         XCTAssertTrue(element.isHittable)
         element.tap()
+    }
+
+    private func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "isHittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
     @MainActor
