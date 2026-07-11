@@ -42,20 +42,23 @@ After every assistant turn, `worker/src/llm/memory.ts` runs a cheap pass that pr
 
 ## Proactive pieces
 
-* **Scheduled check ins** (`worker/src/tools/scheduleCheckIn.ts`): the agent can schedule a recurring question. The worker stores the cadence and returns an alarm payload that the iOS client registers with AlarmKit, so the nudge fires locally even offline.
-* **Impact analysis** (`analyzeImpact`, `analyzeImpactByTag`): correlates journal tags with HealthKit sleep and recovery metrics, so coach claims like "alcohol is hurting your deep sleep" are backed by the user's own data.
-* **Biological age** (`computeBiologicalAge`): an estimate from biomarkers and habits, recomputed when new labs arrive.
+* **Check ins**: recurring agent-scheduled check-ins are intentionally disabled until the Worker result is durably mirrored into a local notification schedule with edit and cancellation support.
+* **Nutrition analysis** (`addFoodEntry`, `analyzeImpact`, `predict`): meal photos use OpenAI-compatible multimodal image parts after authenticated decryption; contradictory macro energy is rejected and the client civil date owns diary assignment. Summaries and projections use fields that exist in the food log. Projections require at least seven logged days, omit missing days, and expose raw R² fit quality. Journal-to-sleep/recovery impact remains unavailable until paired canonical health outcomes exist.
+* **Clinical Phenotypic Age** (`computeBiologicalAge`): the published Levine 2018 clinical equation, computed only from a dated, complete nine-biomarker panel plus date of birth. It returns `insufficient_data` instead of substituting wearable or lifestyle signals.
 
 ## Lab report pipeline
 
-`worker/src/jobs/analyze.ts`: the user uploads a PDF or photo. Files are encrypted client side of the API boundary with a per user AES GCM key (derived in `worker/src/encryption.ts`) and stored in R2. The pipeline decrypts, extracts text (or hands the image to the vision tier), asks the mid tier for a strict JSON list of biomarkers with reference ranges, and persists `lab_reports` and `biomarkers` rows. The coach can then reason about labs in chat.
+`worker/src/jobs/analyze.ts`: the user uploads a PDF or photo through the authenticated worker over HTTPS. The worker validates the declared type, size, and file signature, then encrypts the bytes before R2 storage with a per-user AES-GCM key derived in `worker/src/encryption.ts`. D1 claim tokens fence concurrent uploads and analysis calls; each upload claim writes a distinct R2 key, and repeated analysis requests reuse the winning report. The pipeline rejects plaintext and integrity failures, decrypts valid objects, extracts text (or hands the image to the vision tier), asks the mid tier for a strict JSON list of biomarkers with reference ranges, and persists `lab_reports` and `biomarkers` rows. The coach can then reason about labs in chat.
 
 ## Privacy posture
 
-* Health data is stored per user and encrypted at the file level with per user keys.
+* Health documents are validated by declared size, media type, and file signature, then encrypted before R2 storage with per-user keys derived via HKDF. AES-GCM additional authenticated data binds each object to its user, file ID, and media type; unencrypted or tampered objects are rejected during analysis.
 * The worker only ever sends the model the minimal context a tool needs.
 * Secrets live in Wrangler secrets, never in the repo.
 * Lab summaries are framed as "discuss with your clinician", not diagnoses.
+* A tested registry classifies every D1 table with `firebase_uid`; credentials, PKCE material, leases and storage keys are excluded or redacted from exports.
+* Privacy archives are assembled in bounded encrypted R2 entries and verified again during authenticated download. Local archives cover the full registered SwiftData store plus photos/settings/widget state.
+* Account deletion installs a global barrier before revoking Google access and deleting Vectorize, R2, D1 and Firebase data. Two empty sweeps catch operations that were already in flight. See [`privacy-export-deletion.md`](privacy-export-deletion.md).
 
 ## iOS app structure
 

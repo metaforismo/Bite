@@ -1,254 +1,439 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import {
   biomarkers as biomarkersTbl,
   bioAgeSnapshots,
-  drinks,
-  foodEntries,
-  strengthSessions,
+  labReports,
+  users,
 } from "../db/schema";
+import {
+  PHENOTYPIC_AGE_MODEL_ID,
+  PHENOTYPIC_AGE_MODEL_VERSION,
+  computePhenotypicAge,
+  normalizePhenotypicPanel,
+  type LabValue,
+} from "../health/phenotypic-age";
 import { defineTool } from "./types";
 
-const Driver = z.object({
-  id: z.string(),
-  label: z.string(),
-  deltaYears: z.number(),
+const EmptyBreakdown = z.object({
+  sleep: z.array(z.never()),
+  activity: z.array(z.never()),
+  fitness: z.array(z.never()),
+  lifestyle: z.array(z.never()),
+  blood: z.array(z.never()),
 });
 
-const Breakdown = z.object({
-  sleep: z.array(Driver),
-  activity: z.array(Driver),
-  fitness: z.array(Driver),
-  lifestyle: z.array(Driver),
-  blood: z.array(Driver),
+const Evidence = z.object({
+  marker: z.string(),
+  sourceName: z.string(),
+  sourceValue: z.number(),
+  sourceUnit: z.string(),
+  normalizedValue: z.number(),
+  normalizedUnit: z.string(),
 });
 
-const Output = z.object({
+const ReadyOutput = z.object({
+  status: z.literal("ready"),
   artifactId: z.string(),
+  modelId: z.literal(PHENOTYPIC_AGE_MODEL_ID),
+  modelVersion: z.literal(PHENOTYPIC_AGE_MODEL_VERSION),
   chronologicalAge: z.number().int(),
-  biologicalAge: z.number(),
-  confidence: z.number().min(0).max(1),
-  breakdown: Breakdown,
+  phenotypicAge: z.number(),
+  dataCoverage: z.literal(1),
+  labReportId: z.string(),
+  labTakenAt: z.number(),
+  evidence: z.array(Evidence).length(9),
+  breakdown: EmptyBreakdown,
   computedAt: z.number(),
   cached: z.boolean(),
 });
 
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const InsufficientOutput = z.object({
+  status: z.literal("insufficient_data"),
+  modelId: z.literal(PHENOTYPIC_AGE_MODEL_ID),
+  modelVersion: z.literal(PHENOTYPIC_AGE_MODEL_VERSION),
+  reason: z.string(),
+  missingInputs: z.array(z.string()),
+  computedAt: z.number(),
+  cached: z.literal(false),
+});
+
+const Output = z.discriminatedUnion("status", [ReadyOutput, InsufficientOutput]);
+const EMPTY_BREAKDOWN: z.infer<typeof EmptyBreakdown> = {
+  sleep: [], activity: [], fitness: [], lifestyle: [], blood: [],
+};
+
+interface StoredEvidence {
+  labTakenAt: number;
+  evidence: Array<{
+    marker: string;
+    sourceName: string;
+    sourceValue: number;
+    sourceUnit: string;
+    normalizedValue: number;
+    normalizedUnit: string;
+  }>;
+}
 
 export const computeBiologicalAgeTool = defineTool({
   name: "computeBiologicalAge",
   description:
-    "Compute (or return the cached) biological-age estimate for the user. " +
-    "Reads recent biomarkers + iOS health snapshot + lifestyle data, applies " +
-    "a deterministic scoring rubric, persists a `bio_age_snapshots` row, and " +
-    "emits a `confidence_dial` artifact.",
-  input: z.object({
-    refresh: z.boolean().default(false),
-  }).strict(),
+    "Compute the published Levine clinical Phenotypic Age only when chronological age and all " +
+    "nine required blood biomarkers are available from one lab report in supported units. " +
+    "Wearable sleep, HRV, steps, food logging, and recovery are intentionally excluded. Returns " +
+    "insufficient_data instead of guessing when the panel is incomplete. This is not DunedinPACE, " +
+    "not a diagnosis, and not a wearable pace-of-aging score.",
+  input: z.object({ refresh: z.boolean().default(false) }).strict(),
   output: Output,
   parameters: {
     type: "object",
     properties: {
-      refresh: { type: "boolean", description: "Force recompute even if a snapshot is fresh" },
+      refresh: {
+        type: "boolean",
+        description: "Re-scan the newest eligible panel; an identical immutable input digest is always reused",
+      },
     },
     additionalProperties: false,
   },
-  async run(args, ctx) {
+  async run(args, ctx): Promise<z.infer<typeof Output>> {
     const now = Date.now();
-    const fresh = await ctx.db
-      .select()
-      .from(bioAgeSnapshots)
-      .where(eq(bioAgeSnapshots.firebaseUid, ctx.uid))
-      .orderBy(desc(bioAgeSnapshots.computedAt))
-      .limit(1);
+    const profileRow = (
+      await ctx.db
+        .select({ profileJSON: users.profileJSON })
+        .from(users)
+        .where(eq(users.firebaseUid, ctx.uid))
+        .limit(1)
+    )[0];
+    const dateOfBirth = parseDateOfBirth(profileRow?.profileJSON);
+    if (dateOfBirth === null) {
+      return insufficient(now, ["dateOfBirth"], "A date of birth from onboarding is required to calculate age at specimen collection.");
+    }
 
-    if (!args.refresh && fresh.length > 0 && now - fresh[0].computedAt < CACHE_TTL_MS) {
-      const cached = fresh[0];
-      const breakdown = safeParseBreakdown(cached.breakdownJSON);
-      const artifactId = crypto.randomUUID();
-      ctx.emit.artifact({
-        id: artifactId,
-        type: "confidence_dial",
-        payload: dialPayload(cached.biologicalAge, cached.chronologicalAge, cached.confidence),
-        version: 1,
+    const rows = await ctx.db
+      .select({
+        labReportId: biomarkersTbl.labReportId,
+        name: biomarkersTbl.name,
+        value: biomarkersTbl.value,
+        unit: biomarkersTbl.unit,
+        takenAt: labReports.takenAt,
+        reportConfidence: labReports.confidence,
+      })
+      .from(biomarkersTbl)
+      .innerJoin(
+        labReports,
+        and(
+          eq(biomarkersTbl.labReportId, labReports.id),
+          eq(biomarkersTbl.firebaseUid, labReports.firebaseUid)
+        )
+      )
+      .where(
+        and(
+          eq(biomarkersTbl.firebaseUid, ctx.uid),
+          eq(labReports.specimenDateKnown, true),
+          isNotNull(labReports.specimenDateEvidence),
+          eq(labReports.status, "ready")
+        )
+      )
+      .orderBy(desc(labReports.takenAt));
+    const groups = groupByLabReport(rows);
+    let bestMissing: string[] = [];
+
+    if (groups.length === 0) {
+      const undated = await ctx.db
+        .select({ id: labReports.id })
+        .from(labReports)
+        .where(
+          and(
+            eq(labReports.firebaseUid, ctx.uid),
+            eq(labReports.status, "ready"),
+            eq(labReports.specimenDateKnown, false)
+          )
+        )
+        .limit(1);
+      if (undated.length > 0) {
+        return insufficient(
+          now,
+          ["verifiedSpecimenDate"],
+          "This report's specimen date could not be verified against source text. Upload a text-based PDF with a clear collection date; image-only reports are not eligible yet."
+        );
+      }
+    }
+
+    for (const group of groups) {
+      if ((group.reportConfidence ?? 0) < 0.8) {
+        bestMissing = ["labExtractionConfidenceBelow0.8"];
+        continue;
+      }
+      const normalized = normalizePhenotypicPanel(group.markers);
+      if (!normalized.ok) {
+        if (bestMissing.length === 0 || normalized.missingInputs.length < bestMissing.length) {
+          bestMissing = normalized.missingInputs;
+        }
+        continue;
+      }
+
+      const chronologicalAge = completedYearsAt(dateOfBirth, group.takenAt);
+      if (chronologicalAge === null) {
+        bestMissing = ["ageAtSpecimenCollection"];
+        continue;
+      }
+
+      const inputDigest = await digestInputs({
+        dateOfBirth: dateOfBirth.toISOString().slice(0, 10),
+        chronologicalAge,
+        labReportId: group.labReportId,
+        labTakenAt: group.takenAt,
+        evidence: normalized.panel.evidence,
       });
+      const cachedRows = await ctx.db
+        .select()
+        .from(bioAgeSnapshots)
+        .where(
+          and(
+            eq(bioAgeSnapshots.firebaseUid, ctx.uid),
+            eq(bioAgeSnapshots.modelId, PHENOTYPIC_AGE_MODEL_ID),
+            eq(bioAgeSnapshots.modelVersion, PHENOTYPIC_AGE_MODEL_VERSION),
+            eq(bioAgeSnapshots.inputDigest, inputDigest)
+          )
+        )
+        .orderBy(desc(bioAgeSnapshots.computedAt))
+        .limit(1);
+
+      // The panel, model version, DOB-derived age, and normalized evidence are
+      // immutable in this digest. Reuse indefinitely; a new measurement or
+      // profile correction produces a different digest automatically.
+      if (cachedRows[0]) {
+        const cached = cachedRows[0];
+        const stored = parseStoredEvidence(cached.breakdownJSON);
+        if (stored && cached.sourceLabReportId) {
+          const artifactId = emitPhenotypicAgeArtifact(
+            ctx,
+            cached.biologicalAge,
+            cached.chronologicalAge,
+            cached.sourceLabReportId,
+            stored.labTakenAt,
+            cached.computedAt,
+            inputDigest
+          );
+          return {
+            status: "ready",
+            artifactId,
+            modelId: PHENOTYPIC_AGE_MODEL_ID,
+            modelVersion: PHENOTYPIC_AGE_MODEL_VERSION,
+            chronologicalAge: cached.chronologicalAge,
+            phenotypicAge: cached.biologicalAge,
+            dataCoverage: 1,
+            labReportId: cached.sourceLabReportId,
+            labTakenAt: stored.labTakenAt,
+            evidence: stored.evidence,
+            breakdown: EMPTY_BREAKDOWN,
+            computedAt: cached.computedAt,
+            cached: true,
+          };
+        }
+      }
+
+      const phenotypicAge = computePhenotypicAge({
+        chronologicalAgeYears: chronologicalAge,
+        ...normalized.panel.values,
+      });
+      const storedEvidence = {
+        labTakenAt: group.takenAt,
+        evidence: normalized.panel.evidence,
+      };
+      await ctx.db
+        .insert(bioAgeSnapshots)
+        .values({
+          id: crypto.randomUUID(),
+          firebaseUid: ctx.uid,
+          computedAt: now,
+          chronologicalAge,
+          biologicalAge: phenotypicAge,
+          // Retained for schema compatibility; this is input coverage, not
+          // statistical confidence or clinical certainty.
+          confidence: 1,
+          breakdownJSON: JSON.stringify(storedEvidence),
+          modelId: PHENOTYPIC_AGE_MODEL_ID,
+          modelVersion: PHENOTYPIC_AGE_MODEL_VERSION,
+          sourceLabReportId: group.labReportId,
+          inputDigest,
+        })
+        .onConflictDoNothing();
+
+      // A concurrent identical request may have won the unique-digest insert.
+      // Project the authoritative persisted timestamp so clients do not create
+      // a second local trend point for the same specimen.
+      const persisted = (
+        await ctx.db
+          .select()
+          .from(bioAgeSnapshots)
+          .where(
+            and(
+              eq(bioAgeSnapshots.firebaseUid, ctx.uid),
+              eq(bioAgeSnapshots.modelId, PHENOTYPIC_AGE_MODEL_ID),
+              eq(bioAgeSnapshots.modelVersion, PHENOTYPIC_AGE_MODEL_VERSION),
+              eq(bioAgeSnapshots.inputDigest, inputDigest)
+            )
+          )
+          .limit(1)
+      )[0];
+      const authoritativeComputedAt = persisted?.computedAt ?? now;
+
+      const artifactId = emitPhenotypicAgeArtifact(
+        ctx,
+        phenotypicAge,
+        chronologicalAge,
+        group.labReportId,
+        group.takenAt,
+        authoritativeComputedAt,
+        inputDigest
+      );
       return {
+        status: "ready" as const,
         artifactId,
-        chronologicalAge: cached.chronologicalAge,
-        biologicalAge: cached.biologicalAge,
-        confidence: cached.confidence,
-        breakdown,
-        computedAt: cached.computedAt,
-        cached: true,
+        modelId: PHENOTYPIC_AGE_MODEL_ID,
+        modelVersion: PHENOTYPIC_AGE_MODEL_VERSION,
+        chronologicalAge,
+        phenotypicAge,
+        dataCoverage: 1 as const,
+        labReportId: group.labReportId,
+        labTakenAt: group.takenAt,
+        evidence: normalized.panel.evidence,
+        breakdown: EMPTY_BREAKDOWN,
+        computedAt: authoritativeComputedAt,
+        cached: false,
       };
     }
 
-    // Source data ----------------------------------------------------------
-    const profile = (() => {
-      try { return JSON.parse((ctx.healthSnapshot as { profileJSON?: string } | undefined)?.profileJSON ?? "{}"); }
-      catch { return {}; }
-    })();
-    const chronologicalAge: number = Number(profile?.age ?? 30);
-    const snap = ctx.healthSnapshot ?? {};
-
-    const drivers = await collectDrivers(ctx, snap);
-
-    const totalDelta = sumDrivers(drivers);
-    const biologicalAge = Math.max(15, chronologicalAge + totalDelta);
-    const confidence = computeConfidence(drivers, snap);
-
-    const id = crypto.randomUUID();
-    const breakdownJson = JSON.stringify(drivers);
-    await ctx.db.insert(bioAgeSnapshots).values({
-      id,
-      firebaseUid: ctx.uid,
-      computedAt: now,
-      chronologicalAge,
-      biologicalAge,
-      confidence,
-      breakdownJSON: breakdownJson,
-    });
-
-    const artifactId = crypto.randomUUID();
-    ctx.emit.artifact({
-      id: artifactId,
-      type: "confidence_dial",
-      payload: dialPayload(biologicalAge, chronologicalAge, confidence),
-      version: 1,
-    });
-
-    return {
-      artifactId,
-      chronologicalAge,
-      biologicalAge,
-      confidence,
-      breakdown: drivers,
-      computedAt: now,
-      cached: false,
-    };
+    return insufficient(
+      now,
+      bestMissing.length > 0 ? bestMissing : ["completeLabPanel"],
+      "Phenotypic Age requires all nine published biomarkers from the same lab report."
+    );
   },
 });
 
-interface BreakdownShape {
-  sleep: Driver[];
-  activity: Driver[];
-  fitness: Driver[];
-  lifestyle: Driver[];
-  blood: Driver[];
-}
-interface Driver { id: string; label: string; deltaYears: number; }
-
-function sumDrivers(b: BreakdownShape): number {
-  return [
-    ...b.sleep, ...b.activity, ...b.fitness, ...b.lifestyle, ...b.blood,
-  ].reduce((acc, d) => acc + d.deltaYears, 0);
-}
-
-async function collectDrivers(ctx: import("./types").ToolContext, snap: import("./types").HealthSnapshot): Promise<BreakdownShape> {
-  const out: BreakdownShape = { sleep: [], activity: [], fitness: [], lifestyle: [], blood: [] };
-
-  // Sleep ----------------------------------------------------------------
-  if (typeof snap.sleepHours === "number") {
-    const dev = snap.sleepHours - 7.5;
-    out.sleep.push(driver("Sleep duration", dev > 0 ? -0.4 : 0.6 * Math.min(2, Math.abs(dev))));
+export function parseDateOfBirth(profileJSON: string | null | undefined): Date | null {
+  if (!profileJSON) return null;
+  try {
+    const raw = (JSON.parse(profileJSON) as { dateOfBirth?: unknown }).dateOfBirth;
+    if (typeof raw !== "string") return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(raw);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) return null;
+    return date;
+  } catch {
+    return null;
   }
-  if (typeof snap.hrv === "number") {
-    const baseline = 50;
-    out.sleep.push(driver("HRV", -((snap.hrv - baseline) / 40)));
-  }
-
-  // Activity -------------------------------------------------------------
-  if (typeof snap.steps === "number") {
-    const stepsDelta = (snap.steps - 7500) / 5000;
-    out.activity.push(driver("Daily steps", -stepsDelta));
-  }
-  // Fitness --------------------------------------------------------------
-  const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-  const recentSessions = await ctx.db
-    .select({ id: strengthSessions.id })
-    .from(strengthSessions)
-    .where(and(eq(strengthSessions.firebaseUid, ctx.uid), gte(strengthSessions.startedAt, ninetyDaysAgo)));
-  if (recentSessions.length > 0) {
-    out.fitness.push(driver("Strength training consistency", -Math.min(1.2, recentSessions.length * 0.05)));
-  }
-
-  // Lifestyle ------------------------------------------------------------
-  const recentDrinks = await ctx.db
-    .select()
-    .from(drinks)
-    .where(and(eq(drinks.firebaseUid, ctx.uid), gte(drinks.timestamp, ninetyDaysAgo)));
-  const caffDays = new Set(recentDrinks.filter((d) => d.kind === "caffeine").map((d) => d.dayStart)).size;
-  if (caffDays > 0) {
-    const avgPerDay = recentDrinks.filter((d) => d.kind === "caffeine").reduce((a, d) => a + (d.caffeineMg ?? 0), 0) / Math.max(1, caffDays);
-    if (avgPerDay > 400) {
-      out.lifestyle.push(driver("High caffeine intake", 0.4));
-    }
-  }
-  const recentMeals = await ctx.db
-    .select({ kcal: foodEntries.kcal })
-    .from(foodEntries)
-    .where(and(eq(foodEntries.firebaseUid, ctx.uid), gte(foodEntries.dayStart, ninetyDaysAgo)));
-  if (recentMeals.length > 30) {
-    out.lifestyle.push(driver("Consistent food logging", -0.2));
-  }
-
-  // Blood ----------------------------------------------------------------
-  const recentBio = await ctx.db
-    .select()
-    .from(biomarkersTbl)
-    .where(and(eq(biomarkersTbl.firebaseUid, ctx.uid), gte(biomarkersTbl.takenAt, ninetyDaysAgo)));
-  for (const b of recentBio.slice(0, 8)) {
-    if (b.refLow != null && b.refHigh != null) {
-      const inRange = b.value >= b.refLow && b.value <= b.refHigh;
-      out.blood.push(driver(b.name, inRange ? -0.2 : 0.4));
-    }
-  }
-
-  return out;
 }
 
-function driver(label: string, deltaYears: number): Driver {
-  return { id: crypto.randomUUID(), label, deltaYears: round(deltaYears, 2) };
+function groupByLabReport(
+  rows: Array<{
+    labReportId: string;
+    name: string;
+    value: number;
+    unit: string;
+    takenAt: number;
+    reportConfidence: number | null;
+  }>
+): Array<{ labReportId: string; takenAt: number; reportConfidence: number | null; markers: LabValue[] }> {
+  const groups = new Map<string, { labReportId: string; takenAt: number; reportConfidence: number | null; markers: LabValue[] }>();
+  for (const row of rows) {
+    const group = groups.get(row.labReportId) ?? {
+      labReportId: row.labReportId,
+      takenAt: row.takenAt,
+      reportConfidence: row.reportConfidence,
+      markers: [],
+    };
+    group.takenAt = Math.max(group.takenAt, row.takenAt);
+    group.markers.push({ name: row.name, value: row.value, unit: row.unit });
+    groups.set(row.labReportId, group);
+  }
+  return [...groups.values()].sort((a, b) => b.takenAt - a.takenAt);
 }
 
-function round(n: number, digits: number): number {
-  const f = 10 ** digits;
-  return Math.round(n * f) / f;
+export function completedYearsAt(dateOfBirth: Date, timestamp: number): number | null {
+  const at = new Date(timestamp);
+  if (!Number.isFinite(at.getTime()) || dateOfBirth > at) return null;
+  let years = at.getUTCFullYear() - dateOfBirth.getUTCFullYear();
+  const birthdayNotReached =
+    at.getUTCMonth() < dateOfBirth.getUTCMonth() ||
+    (at.getUTCMonth() === dateOfBirth.getUTCMonth() && at.getUTCDate() < dateOfBirth.getUTCDate());
+  if (birthdayNotReached) years -= 1;
+  return years >= 20 && years <= 120 ? years : null;
 }
 
-function computeConfidence(b: BreakdownShape, snap: import("./types").HealthSnapshot): number {
-  let signals = 0;
-  if (typeof snap.sleepHours === "number") signals++;
-  if (typeof snap.hrv === "number") signals++;
-  if (typeof snap.steps === "number") signals++;
-  if (typeof snap.rhr === "number") signals++;
-  if (b.blood.length > 0) signals += Math.min(2, b.blood.length / 4);
-  if (b.fitness.length > 0) signals++;
-  return Math.min(0.95, 0.35 + signals * 0.08);
+export async function digestInputs(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function dialPayload(bioAge: number, chronoAge: number, confidence: number): Record<string, unknown> {
+function insufficient(
+  now: number,
+  missingInputs: string[],
+  reason: string
+): z.infer<typeof InsufficientOutput> {
   return {
-    title: "Biological age",
-    value: round(bioAge, 1),
-    target: chronoAge,
-    unit: "years",
-    confidence,
-    drivers: [],
+    status: "insufficient_data" as const,
+    modelId: PHENOTYPIC_AGE_MODEL_ID,
+    modelVersion: PHENOTYPIC_AGE_MODEL_VERSION,
+    reason,
+    missingInputs,
+    computedAt: now,
+    cached: false as const,
   };
 }
 
-function safeParseBreakdown(s: string): BreakdownShape {
+function emitPhenotypicAgeArtifact(
+  ctx: import("./types").ToolContext,
+  phenotypicAge: number,
+  chronologicalAge: number,
+  labReportId: string,
+  labTakenAt: number,
+  computedAt: number,
+  inputDigest: string
+): string {
+  const artifactId = crypto.randomUUID();
+  ctx.emit.artifact({
+    id: artifactId,
+    type: "phenotypic_age",
+    payload: {
+      title: "Phenotypic age",
+      value: Math.round(phenotypicAge * 10) / 10,
+      chronologicalAge,
+      unit: "years",
+      dataCoverage: 1,
+      modelLabel: "Levine clinical PhenoAge (2018)",
+      modelId: PHENOTYPIC_AGE_MODEL_ID,
+      modelVersion: PHENOTYPIC_AGE_MODEL_VERSION,
+      labReportId,
+      labTakenAt,
+      computedAt,
+      inputDigest,
+      disclaimer: "Clinical risk estimate, not a diagnosis or wearable pace-of-aging score.",
+    },
+    version: PHENOTYPIC_AGE_MODEL_VERSION,
+  });
+  return artifactId;
+}
+
+function parseStoredEvidence(value: string): StoredEvidence | null {
   try {
-    const v = JSON.parse(s);
-    return {
-      sleep: Array.isArray(v.sleep) ? v.sleep : [],
-      activity: Array.isArray(v.activity) ? v.activity : [],
-      fitness: Array.isArray(v.fitness) ? v.fitness : [],
-      lifestyle: Array.isArray(v.lifestyle) ? v.lifestyle : [],
-      blood: Array.isArray(v.blood) ? v.blood : [],
-    };
+    const parsed = JSON.parse(value) as { labTakenAt?: unknown; evidence?: unknown };
+    if (typeof parsed.labTakenAt !== "number" || !Array.isArray(parsed.evidence) || parsed.evidence.length !== 9) {
+      return null;
+    }
+    return parsed as StoredEvidence;
   } catch {
-    return { sleep: [], activity: [], fitness: [], lifestyle: [], blood: [] };
+    return null;
   }
 }

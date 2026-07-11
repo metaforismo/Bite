@@ -352,9 +352,18 @@ struct DiaryView: View {
         } else {
             Task {
                 let authorized = await speechService.requestAuthorization()
-                guard authorized else { return }
-                try? speechService.startRecording { text in
-                    vm.inputText = text
+                guard authorized else {
+                    vm.errorMessage = "Allow microphone and speech recognition access in Settings to use dictation."
+                    vm.showError = true
+                    return
+                }
+                do {
+                    try speechService.startRecording { text in
+                        vm.inputText = text
+                    }
+                } catch {
+                    vm.errorMessage = error.localizedDescription
+                    vm.showError = true
                 }
             }
         }
@@ -391,9 +400,11 @@ struct DiaryView: View {
     }
 }
 
+#if DEBUG
 #Preview {
     DiaryView(
-        vm: DiaryViewModel(),
+        vm: DiaryViewModel(aiService: PreviewAIService()),
         userProfile: .default
     )
 }
+#endif

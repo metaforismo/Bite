@@ -14,8 +14,11 @@ import {
   cycleEntries,
   drinks,
   foodEntries,
-  journalTags,
 } from "../db/schema";
+import {
+  PHENOTYPIC_AGE_MODEL_ID,
+  PHENOTYPIC_AGE_MODEL_VERSION,
+} from "../health/phenotypic-age";
 import type { AppBindings } from "../types";
 
 const v2 = new Hono<AppBindings>();
@@ -98,8 +101,8 @@ v2.get("/today", async (c) => {
 });
 
 /**
- * GET /v1/bio-age — return the most recent bio-age snapshot. Use POST
- * /v1/bio-age/refresh to force a recompute.
+ * GET /v1/bio-age — return the most recent eligible Phenotypic Age snapshot.
+ * Computation is performed by the versioned coach tool.
  */
 v2.get("/bio-age", async (c) => {
   const uid = c.get("uid");
@@ -108,93 +111,56 @@ v2.get("/bio-age", async (c) => {
   const rows = await db
     .select()
     .from(bioAgeSnapshots)
-    .where(eq(bioAgeSnapshots.firebaseUid, uid))
+    .where(
+      and(
+        eq(bioAgeSnapshots.firebaseUid, uid),
+        eq(bioAgeSnapshots.modelId, PHENOTYPIC_AGE_MODEL_ID),
+        eq(bioAgeSnapshots.modelVersion, PHENOTYPIC_AGE_MODEL_VERSION)
+      )
+    )
     .orderBy(desc(bioAgeSnapshots.computedAt))
     .limit(1);
 
   if (rows.length === 0) {
-    return c.json({ ready: false }, 200);
+    return c.json({ contractVersion: 2, ready: false }, 200);
   }
 
   const r = rows[0];
   let breakdown: unknown = {};
   try { breakdown = JSON.parse(r.breakdownJSON); } catch { breakdown = {}; }
   return c.json({
+    contractVersion: 2,
     ready: true,
+    modelId: r.modelId,
+    modelVersion: r.modelVersion,
+    label: "Phenotypic age",
     computedAt: r.computedAt,
     chronologicalAge: r.chronologicalAge,
     biologicalAge: r.biologicalAge,
-    confidence: r.confidence,
+    // Coverage means all nine published inputs are present. It is not a
+    // clinical-confidence or certainty score.
+    dataCoverage: 1,
+    sourceLabReportId: r.sourceLabReportId,
     breakdown,
   });
 });
 
 /**
- * GET /v1/journal/insights — top positive and negative habit-impact bars
- * across the requested period. Aggregates `journal_tags` rows with the same
- * Welch's t-test logic the analyzeImpactByTag tool uses.
+ * GET /v1/journal/insights — reserved for paired journal/health evidence.
+ * Food calories are not a proxy for sleep or recovery, so the endpoint fails
+ * closed until canonical daily health outcomes are available.
  */
 v2.get("/journal/insights", async (c) => {
   const uid = c.get("uid");
   if (!uid) return c.json({ error: "unauthorized" }, 401);
   const period = (c.req.query("period") ?? "30d") as "30d" | "60d" | "90d";
-  const db = drizzle(c.env.DB);
-
-  const days = period === "90d" ? 90 : period === "60d" ? 60 : 30;
-  const sinceMs = Date.now() - days * 86400000;
-
-  const tagRows = await db
-    .select()
-    .from(journalTags)
-    .where(
-      and(eq(journalTags.firebaseUid, uid), gte(journalTags.createdAt, sinceMs))
-    );
-
-  const meals = await db
-    .select({ kcal: foodEntries.kcal, protein: foodEntries.protein, dayStart: foodEntries.dayStart })
-    .from(foodEntries)
-    .where(
-      and(eq(foodEntries.firebaseUid, uid), gte(foodEntries.dayStart, sinceMs))
-    );
-
-  const dayKcal = new Map<number, number>();
-  for (const m of meals) {
-    dayKcal.set(m.dayStart, (dayKcal.get(m.dayStart) ?? 0) + (m.kcal ?? 0));
-  }
-
-  // Group days by tag and compute simple delta-percent vs. untagged baseline.
-  const tagDays = new Map<string, Set<number>>();
-  for (const t of tagRows) {
-    if (!tagDays.has(t.tag)) tagDays.set(t.tag, new Set());
-    tagDays.get(t.tag)!.add(startOfDayMs(t.createdAt));
-  }
-
-  type Bar = { tag: string; deltaPercent: number; isPositive: boolean; daysWithTag: number };
-  const bars: Bar[] = [];
-  for (const [tag, daysSet] of tagDays.entries()) {
-    let withSum = 0, withCount = 0, withoutSum = 0, withoutCount = 0;
-    for (const [day, kcal] of dayKcal.entries()) {
-      if (daysSet.has(day)) { withSum += kcal; withCount++; }
-      else { withoutSum += kcal; withoutCount++; }
-    }
-    if (withCount === 0 || withoutCount === 0) continue;
-    const withAvg = withSum / withCount;
-    const withoutAvg = withoutSum / withoutCount;
-    if (withoutAvg === 0) continue;
-    const delta = ((withAvg - withoutAvg) / withoutAvg) * 100;
-    bars.push({
-      tag,
-      deltaPercent: Math.round(delta * 10) / 10,
-      isPositive: delta >= 0,
-      daysWithTag: withCount,
-    });
-  }
-
-  bars.sort((a, b) => Math.abs(b.deltaPercent) - Math.abs(a.deltaPercent));
-  const positive = bars.filter((b) => b.isPositive).slice(0, 6);
-  const negative = bars.filter((b) => !b.isPositive).slice(0, 6);
-
-  return c.json({ period, positive, negative });
+  return c.json({
+    period,
+    available: false,
+    reason: "paired_health_outcomes_not_available",
+    positive: [],
+    negative: [],
+  });
 });
 
 /**

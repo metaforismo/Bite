@@ -346,6 +346,7 @@ nonisolated struct UserProfile: Codable, Equatable, Sendable {
 
     var gender: Gender?
     var age: Int?
+    var dateOfBirth: Date?
     var heightCm: Double?
     var weightKg: Double?
     var targetWeightKg: Double?
@@ -406,6 +407,7 @@ nonisolated struct UserProfile: Codable, Equatable, Sendable {
         hasCompletedOnboarding: Bool = false,
         gender: Gender? = nil,
         age: Int? = nil,
+        dateOfBirth: Date? = nil,
         heightCm: Double? = nil,
         weightKg: Double? = nil,
         targetWeightKg: Double? = nil,
@@ -420,6 +422,7 @@ nonisolated struct UserProfile: Codable, Equatable, Sendable {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.gender = gender
         self.age = age
+        self.dateOfBirth = dateOfBirth
         self.heightCm = heightCm
         self.weightKg = weightKg
         self.targetWeightKg = targetWeightKg

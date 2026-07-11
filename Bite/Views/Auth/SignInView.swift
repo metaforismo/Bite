@@ -1,5 +1,6 @@
 import SwiftUI
 import AuthenticationServices
+import CryptoKit
 
 struct SignInView: View {
     let onSignedIn: (AuthSession) -> Void
@@ -41,24 +42,22 @@ struct SignInView: View {
                     .frame(height: 48)
                     .clipShape(Capsule())
 
-                    Button {
-                        // Google sign-in funnels through Firebase once GoogleService-Info.plist is present.
-                        // For dev fallback we treat it as anonymous.
+                    TextField("Email", text: $email)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Sign in with email") {
                         Task { await handleEmail() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "envelope.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("Continue with email")
-                                .font(.system(size: 15, weight: .bold))
-                        }
-                        .foregroundStyle(.biteInk)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
                     }
-                    .buttonStyle(.plain)
-                    .background(Color.white, in: Capsule())
-                    .overlay(Capsule().stroke(Color.black.opacity(0.05), lineWidth: 1))
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
+                    .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty || isWorking)
+
                 }
 
                 if let error {
@@ -87,22 +86,22 @@ struct SignInView: View {
     }
 
     private func handleEmail() async {
-        #if DEBUG
-        // Dev-only shortcut against the local stack. Release builds use Sign in with Apple.
+        isWorking = true
+        defer { isWorking = false }
         do {
-            let session = try await AuthService.shared.signInWithEmail("dev@bite.local", password: "dev")
+            let session = try await AuthService.shared.signInWithEmail(
+                email.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password
+            )
             onSignedIn(session)
         } catch {
             self.error = error.localizedDescription
         }
-        #else
-        self.error = "Email sign in is coming soon. Use Sign in with Apple."
-        #endif
     }
 
     private func sha256(_ input: String) -> String {
-        // Lightweight nonce hash so Sign in with Apple can use the raw nonce for Firebase later.
-        // Kept simple to avoid CryptoKit import here; AuthService reuses the raw value when federating.
-        return input
+        SHA256.hash(data: Data(input.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 }

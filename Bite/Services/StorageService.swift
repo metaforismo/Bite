@@ -211,24 +211,41 @@ final class StorageService {
 
     // MARK: - System Actions
 
-    func clearLocalCache() {
-        let keys = [profileKey, logsKey, savedEntriesKey, weightEntriesKey]
-        for key in keys {
-            userDefaults.removeObject(forKey: key)
+    /// Erases the complete local user dataset before sign-out or account
+    /// switching. Failure is surfaced so authentication is never cleared while
+    /// sensitive data from the previous user remains accessible.
+    func eraseAllUserData(finalizeBoundary: () throws -> Void = {}) async throws {
+        await AppleHealthSyncService.shared.beginDataEraseBarrier()
+        defer { AppleHealthSyncService.shared.endDataEraseBarrier() }
+
+        for type in BiteModelContainer.userDataModelTypes {
+            try _eraseAll(type)
         }
-        do {
-            for type in [
-                SDUserProfile.self,
-                SDFoodEntry.self,
-                SDWeightEntry.self,
-                SDSavedFoodEntry.self,
-            ] as [any PersistentModel.Type] {
-                try _eraseAll(type)
+        try ctx.save()
+        try PhotoStorageService.shared.deleteAllPhotos()
+        try WidgetSnapshotService.clear()
+        NotificationService.shared.clearAllLocalNotifications()
+        await WorkoutLiveActivityController.shared.endAndWait()
+
+        for exportName in ["bite_export.json", "bite_profile_nutrition_export.json"] {
+            let exportURL = FileManager.default.temporaryDirectory.appendingPathComponent(exportName)
+            if FileManager.default.fileExists(atPath: exportURL.path) {
+                try FileManager.default.removeItem(at: exportURL)
             }
-            try ctx.save()
-        } catch {
-            assertionFailure("clearLocalCache failed: \(error)")
         }
+        try LocalPrivacyArchiveService.removeTemporaryArchives()
+        try CloudPrivacyService.removeTemporaryArchives()
+
+        if let bundleID = Bundle.main.bundleIdentifier {
+            userDefaults.removePersistentDomain(forName: bundleID)
+        } else {
+            for key in [profileKey, logsKey, savedEntriesKey, weightEntriesKey, migrationDoneKey] {
+                userDefaults.removeObject(forKey: key)
+            }
+        }
+        // Keep the barrier closed while the caller resets profile/auth state,
+        // so SwiftUI cancels the old account's task before sync can reopen.
+        try finalizeBoundary()
     }
 
     private func _eraseAll<T: PersistentModel>(_ type: T.Type) throws {
@@ -236,8 +253,14 @@ final class StorageService {
         for row in rows { ctx.delete(row) }
     }
 
-    func exportAllData() -> Data {
+    /// Narrow, explicit export for the records represented by the legacy
+    /// profile/nutrition DTOs. This is intentionally not described as a full
+    /// account export: SwiftData also contains health, journal, coach, lab,
+    /// workout, file, and photo records that need a separate archive format.
+    func exportProfileAndNutritionData() throws -> Data {
         struct ExportPayload: Codable {
+            let format: String
+            let included: [String]
             let profile: UserProfile
             let logs: [DayLog]
             let savedEntries: [FoodEntry]
@@ -245,13 +268,15 @@ final class StorageService {
             let exportDate: Date
         }
         let payload = ExportPayload(
+            format: "bite-profile-nutrition-v1",
+            included: ["profile", "food_logs", "saved_foods", "weight_entries"],
             profile: loadProfile(),
             logs: loadAllLogs(),
             savedEntries: loadSavedEntries(),
             weightEntries: loadWeightEntries(),
             exportDate: Date()
         )
-        return (try? encoder.encode(payload)) ?? Data()
+        return try encoder.encode(payload)
     }
 
     // MARK: - Legacy migration

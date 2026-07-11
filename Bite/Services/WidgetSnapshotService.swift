@@ -7,8 +7,10 @@ import WidgetKit
 nonisolated struct BiteWidgetSnapshot: Codable, Sendable {
     var refreshedAt: Date
     var nutritionPercent: Double
-    var recoveryPercent: Double
-    var sleepPercent: Double
+    /// Nil until a validated, personal-baseline recovery model is available.
+    /// Older snapshots with a numeric value remain decodable.
+    var recoveryPercent: Double?
+    var sleepPercent: Double?
     var consumedCalories: Int
     var calorieGoal: Int
     var protein: Double
@@ -26,8 +28,8 @@ nonisolated struct BiteWidgetSnapshot: Codable, Sendable {
     static let empty = BiteWidgetSnapshot(
         refreshedAt: Date(),
         nutritionPercent: 0,
-        recoveryPercent: 0,
-        sleepPercent: 0,
+        recoveryPercent: nil,
+        sleepPercent: nil,
         consumedCalories: 0,
         calorieGoal: 2000,
         protein: 0,
@@ -68,6 +70,14 @@ enum WidgetSnapshotService {
         } catch {
             // best-effort — widgets keep showing the previous snapshot
         }
+    }
+
+    static func clear() throws {
+        if let url = BiteWidgetSnapshot.sharedURL(),
+           FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// Safe to call without an App Group set — `containerURL` returns nil.

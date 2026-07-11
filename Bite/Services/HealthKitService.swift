@@ -7,6 +7,34 @@ final class HealthKitService {
 
     private let store = HKHealthStore()
 
+    static let readTypes: Set<HKObjectType> = [
+        HKQuantityType(.stepCount),
+        HKQuantityType(.activeEnergyBurned),
+        HKQuantityType(.basalEnergyBurned),
+        HKQuantityType(.bodyMass),
+        HKQuantityType(.height),
+        HKQuantityType(.bodyFatPercentage),
+        HKQuantityType(.heartRate),
+        HKQuantityType(.heartRateVariabilitySDNN),
+        HKQuantityType(.restingHeartRate),
+        HKQuantityType(.respiratoryRate),
+        HKQuantityType(.oxygenSaturation),
+        HKQuantityType(.vo2Max),
+        HKQuantityType(.basalBodyTemperature),
+        HKQuantityType(.bodyTemperature),
+        HKObjectType.workoutType(),
+        HKCategoryType(.sleepAnalysis),
+        HKCategoryType(.menstrualFlow),
+        HKCategoryType(.intermenstrualBleeding),
+    ]
+
+    static let writeTypes: Set<HKSampleType> = [
+        HKQuantityType(.dietaryEnergyConsumed),
+        HKQuantityType(.dietaryProtein),
+        HKQuantityType(.dietaryCarbohydrates),
+        HKQuantityType(.dietaryFatTotal),
+    ]
+
     var isAvailable: Bool {
         HKHealthStore.isHealthDataAvailable()
     }
@@ -16,33 +44,12 @@ final class HealthKitService {
     func requestAuthorization() async -> Bool {
         guard isAvailable else { return false }
 
-        let readTypes: Set<HKObjectType> = [
-            HKQuantityType(.stepCount),
-            HKQuantityType(.activeEnergyBurned),
-            HKQuantityType(.basalEnergyBurned),
-            HKQuantityType(.bodyMass),
-            HKQuantityType(.height),
-            HKQuantityType(.heartRateVariabilitySDNN),
-            HKQuantityType(.restingHeartRate),
-            HKQuantityType(.respiratoryRate),
-            HKQuantityType(.basalBodyTemperature),
-            HKQuantityType(.bodyTemperature),
-            HKObjectType.workoutType(),
-            HKCategoryType(.sleepAnalysis),
-            HKCategoryType(.menstrualFlow),
-            HKCategoryType(.intermenstrualBleeding),
-        ]
-
-        let writeTypes: Set<HKSampleType> = [
-            HKQuantityType(.dietaryEnergyConsumed),
-            HKQuantityType(.dietaryProtein),
-            HKQuantityType(.dietaryCarbohydrates),
-            HKQuantityType(.dietaryFatTotal)
-        ]
-
         do {
-            try await store.requestAuthorization(toShare: writeTypes, read: readTypes)
-            return store.authorizationStatus(for: HKQuantityType(.dietaryEnergyConsumed)) == .sharingAuthorized
+            try await store.requestAuthorization(toShare: Self.writeTypes, read: Self.readTypes)
+            // HealthKit intentionally does not reveal read authorization per
+            // type. Successful presentation only means the request completed;
+            // readable samples remain the source of truth in the UI.
+            return true
         } catch {
             return false
         }

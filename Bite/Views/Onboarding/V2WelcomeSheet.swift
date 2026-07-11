@@ -49,14 +49,14 @@ struct V2WelcomeSheet: View {
                         FeatureRow(
                             icon: "moon.zzz.fill",
                             color: .biteRingSleep,
-                            title: "Smart Sleep Alarm",
-                            sub: "Wake during light sleep within your window."
+                            title: "Wake alarm",
+                            sub: "Schedule one notification at your chosen time."
                         )
                         FeatureRow(
                             icon: "chart.line.uptrend.xyaxis",
                             color: .biteOrange,
-                            title: "Habit impact",
-                            sub: "See which habits move your recovery score."
+                            title: "Evidence building",
+                            sub: "See health relationships only when enough paired observations exist."
                         )
                     }
                     .padding(.horizontal, 24)

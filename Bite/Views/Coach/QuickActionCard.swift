@@ -43,7 +43,7 @@ struct QuickActionCard: View {
                     QuickActionCard(
                         systemImage: "chart.line.uptrend.xyaxis",
                         iconColor: .biteRingRecovery,
-                        title: "Predictive modeling",
+                        title: "Nutrition trend",
                         subtitle: ""
                     ) {}
                     QuickActionCard(

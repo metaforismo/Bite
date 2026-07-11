@@ -5,6 +5,7 @@ struct ChatRequest: Encodable {
     let text: String
     let healthSnapshot: HealthSnapshot
     let attachments: [ChatAttachmentRef]
+    let clientLocalDate: String
 }
 
 struct ChatAttachmentRef: Encodable, Sendable {
@@ -41,8 +42,7 @@ struct ThreadDTO: Decodable, Sendable {
     }
 }
 
-/// Production AIService impl that hits the Cloudflare Worker. Replaces `MockAIService`
-/// in production builds — `MockAIService` remains only for SwiftUI #Preview.
+/// Production Coach service backed by the authenticated Cloudflare Worker.
 @MainActor
 final class RemoteAIService {
     let api: BiteAPIClient
@@ -62,16 +62,19 @@ final class RemoteAIService {
         return envelope.threads
     }
 
-    private var profileSyncedThisSession = false
+    private var lastSyncedProfile: UserProfile?
 
     /// Best-effort: pushes the local profile to the worker once per session so
     /// the coach system prompt can personalize (name, units, goals).
     func syncProfileIfNeeded(_ profile: UserProfile) async {
-        guard !profileSyncedThisSession else { return }
+        guard lastSyncedProfile != profile else { return }
         struct Payload: Encodable {
             let name: String?
             let gender: String?
             let age: Int?
+            /// Calendar date only. A timestamp can shift the birthday across
+            /// time zones and would be more precise than the model needs.
+            let dateOfBirth: String?
             let heightCm: Double?
             let weightKg: Double?
             let targetWeightKg: Double?
@@ -91,6 +94,7 @@ final class RemoteAIService {
             name: profile.name.isEmpty ? nil : profile.name,
             gender: profile.gender?.displayName,
             age: profile.age,
+            dateOfBirth: profile.dateOfBirth.flatMap(Self.calendarDateString),
             heightCm: profile.heightCm,
             weightKg: profile.weightKg,
             targetWeightKg: profile.targetWeightKg,
@@ -106,10 +110,18 @@ final class RemoteAIService {
         )
         do {
             let _: Resp = try await api.patch("/v1/users/me", body: Body(profile: payload))
-            profileSyncedThisSession = true
+            lastSyncedProfile = profile
         } catch {
             // Non-fatal — the chat still works, just less personalized.
         }
+    }
+
+    static func calendarDateString(_ date: Date) -> String? {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year, let month = components.month, let day = components.day else {
+            return nil
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
     /// Sends a user message in `threadId`, streaming back typed events.
@@ -120,7 +132,12 @@ final class RemoteAIService {
         attachments: [ChatAttachmentRef] = [],
         snapshot: HealthSnapshot
     ) -> AsyncThrowingStream<CoachStreamEvent, Error> {
-        let request = ChatRequest(text: text, healthSnapshot: snapshot, attachments: attachments)
+        let request = ChatRequest(
+            text: text,
+            healthSnapshot: snapshot,
+            attachments: attachments,
+            clientLocalDate: Self.localCalendarDate()
+        )
         let path = "/v1/chat/threads/\(threadId.uuidString.lowercased())/messages"
         let raw = api.sseStream(path: path, body: request)
 
@@ -140,5 +157,17 @@ final class RemoteAIService {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    private static func localCalendarDate(_ date: Date = .now) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            components.year ?? 1970,
+            components.month ?? 1,
+            components.day ?? 1
+        )
     }
 }

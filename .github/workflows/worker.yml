@@ -1,0 +1,40 @@
+name: Worker
+
+on:
+  pull_request:
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
+      - "scripts/**"
+  push:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
+      - "scripts/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run db:migrate:check
+      - run: npm run deploy:check
+      - run: npm audit --omit=optional --audit-level=high
+      - name: Validate committed release configuration contract
+        working-directory: .
+        run: node scripts/validate-release-config.mjs repository

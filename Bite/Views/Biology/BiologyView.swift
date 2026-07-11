@@ -11,6 +11,25 @@ struct BiologyView: View {
 
     @State private var sleepHours: Double?
     @State private var steps: Int = 0
+    @State private var healthspanModel = HealthspanTrendModel()
+
+    private var phenotypicHistory: [BiologicalAgeSnapshot] {
+        let eligible = bioAgeHistory.filter {
+            $0.modelId == "levine-clinical-phenoage" && $0.modelVersion == 1
+        }
+        var latestBySpecimen: [String: BiologicalAgeSnapshot] = [:]
+        for snapshot in eligible {
+            let key = snapshot.sourceLabReportId ??
+                String((snapshot.sourceTakenAt ?? snapshot.computedAt).timeIntervalSince1970)
+            if let existing = latestBySpecimen[key], existing.computedAt >= snapshot.computedAt {
+                continue
+            }
+            latestBySpecimen[key] = snapshot
+        }
+        return latestBySpecimen.values.sorted {
+            ($0.sourceTakenAt ?? $0.computedAt) < ($1.sourceTakenAt ?? $1.computedAt)
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -19,12 +38,12 @@ struct BiologyView: View {
                 Group {
                     header
                     BiologicalAgeCard(onRefresh: refreshBioAge)
-                        .askCoachContext("Explain my biological age estimate and the biggest drivers.")
+                        .askCoachContext("Explain my clinical Phenotypic Age result, its required inputs, and its limits.")
                     systemsMonitor
-                    if bioAgeHistory.count >= 2 {
+                    if phenotypicHistory.count >= 2 {
                         bioAgeTrend
                     }
-                    BioAgeBreakdownList()
+                    healthspanFoundation
                     if !biomarkers.isEmpty {
                         biomarkerSummaryStrip
                         bioAgeOrbit
@@ -54,6 +73,7 @@ struct BiologyView: View {
             let (s, st) = await (sleepTask, stepsTask)
             sleepHours = s
             steps = st
+            await healthspanModel.load()
         }
     }
 
@@ -176,7 +196,7 @@ struct BiologyView: View {
     /// computed age is trending toward or away from chronological.
     private var bioAgeTrend: some View {
         let cutoff = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
-        let filtered = bioAgeHistory.filter { $0.computedAt >= cutoff }
+        let filtered = phenotypicHistory.filter { ($0.sourceTakenAt ?? $0.computedAt) >= cutoff }
         let values = filtered.map(\.biologicalAge)
         let chrono = Double(filtered.last?.chronologicalAge ?? 0)
         let delta = values.last.map { chrono - $0 } ?? 0
@@ -184,7 +204,7 @@ struct BiologyView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("90-DAY TREND")
+                    Text("PHENOTYPIC AGE TREND")
                         .font(.system(size: 10, weight: .bold))
                         .tracking(0.4)
                         .foregroundStyle(.biteInkFaint)
@@ -193,7 +213,7 @@ struct BiologyView: View {
                             .font(.system(size: 22, weight: .heavy))
                             .foregroundStyle(delta >= 0 ? .biteRingRecovery : .biteRed)
                             .monospacedDigit()
-                        Text(delta >= 0 ? "younger than chrono" : "older than chrono")
+                        Text(delta >= 0 ? "lower than chronological" : "higher than chronological")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.biteInkMuted)
                     }
@@ -215,14 +235,21 @@ struct BiologyView: View {
                 .font(.system(size: 30, weight: .heavy))
                 .tracking(-1)
                 .foregroundStyle(.biteInk)
-            Text("Biomarkers extracted from your labs")
+            Text("Clinical biomarkers and wearable healthspan signals")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.biteInkMuted)
         }
     }
 
     private func refreshBioAge() {
-        router.openChat(prefill: "Compute my biological age from my latest labs, sleep, activity, and nutrition data.")
+        router.openChat(prefill: "Check whether my latest lab report contains the complete Levine Phenotypic Age panel. Do not substitute wearable data for missing labs.")
+    }
+
+    private var healthspanFoundation: some View {
+        HealthspanTrendCard(phase: healthspanModel.phase) {
+            Task { await healthspanModel.load() }
+        }
+        .askCoachContext("Explain my source-attributed Healthspan domain trends, data eligibility, freshness, and limitations. Do not turn them into biological age or pace of aging.")
     }
 
     private var emptyState: some View {
@@ -281,6 +308,180 @@ struct BiologyView: View {
         case .high, .low: return .biteRed
         case .unknown: return .biteInk
         }
+    }
+}
+
+private struct HealthspanTrendCard: View {
+    let phase: HealthspanTrendModel.Phase
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("HEALTHSPAN TREND")
+                        .font(.system(size: 10, weight: .heavy))
+                        .tracking(0.6)
+                        .foregroundStyle(.biteInkFaint)
+                    Text(title)
+                        .font(.system(size: 17, weight: .heavy))
+                        .foregroundStyle(.biteInk)
+                }
+                Spacer()
+                if case .loading = phase {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(action: retry) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.biteRingRecovery)
+                            .frame(width: 36, height: 36)
+                            .background(.biteRingRecovery.opacity(0.12), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Refresh Healthspan trend")
+                }
+            }
+
+            switch phase {
+            case .idle, .loading:
+                Text("Checking source continuity, freshness, and baseline coverage…")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.biteInkMuted)
+                ProgressView().tint(.biteRingRecovery)
+            case .unavailable(let message):
+                Text(message)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.biteInkMuted)
+                Text("No score was estimated.")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.biteInkFaint)
+            case .loaded(let result):
+                loadedContent(result)
+            }
+        }
+        .padding(16)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: BiteTheme.cardCornerRadius, style: .continuous).stroke(Color.black.opacity(0.04), lineWidth: 1))
+        .biteShadow(.raised)
+    }
+
+    private var title: String {
+        switch phase {
+        case .idle, .loading: return "Checking eligibility"
+        case .unavailable: return "Temporarily unavailable"
+        case .loaded(let result):
+            let eligible = result.domains.filter { $0.state == "early" || $0.state == "established" }.count
+            return eligible == 0 ? "Building your baseline" : "\(eligible) domain\(eligible == 1 ? "" : "s") with trends"
+        }
+    }
+
+    @ViewBuilder
+    private func loadedContent(_ result: HealthspanTrendEligibilityDTO) -> some View {
+        Text("Domain trends compare your own recent baseline. They are not a diagnosis, clinical confidence score, biological age, or pace of aging.")
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.biteInkMuted)
+
+        VStack(spacing: 8) {
+            ForEach(result.domains) { domain in
+                HealthspanDomainRow(domain: domain)
+            }
+        }
+
+        HStack {
+            Label("\(result.evidence.dailyFactCount) daily facts", systemImage: "calendar")
+            Spacer()
+            Text("Updated \(result.asOfDate.formatted(.relative(presentation: .named)))")
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(.biteInkFaint)
+    }
+}
+
+private struct HealthspanDomainRow: View {
+    let domain: HealthspanTrendEligibilityDTO.Domain
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 31, height: 31)
+                .background(tint.opacity(0.11), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(label)
+                        .font(.system(size: 13, weight: .heavy))
+                        .foregroundStyle(.biteInk)
+                    if domain.staleWarning {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Data may be stale")
+                    }
+                }
+                Text(detail)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.biteInkMuted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Text(status)
+                .font(.system(size: 10.5, weight: .heavy))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(tint.opacity(0.10), in: Capsule())
+        }
+        .padding(10)
+        .background(Color.black.opacity(0.03), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var label: String {
+        switch domain.domain {
+        case "cardiorespiratory": return "Cardio"
+        case "autonomic": return "Autonomic"
+        default: return domain.domain.capitalized
+        }
+    }
+
+    private var icon: String {
+        switch domain.domain {
+        case "cardiorespiratory": return "heart.fill"
+        case "activity": return "figure.walk"
+        case "sleep": return "moon.zzz.fill"
+        case "autonomic": return "waveform.path.ecg"
+        default: return "scalemass.fill"
+        }
+    }
+
+    private var tint: Color {
+        if domain.sourceSelectionRequired || domain.staleSuppressed { return .orange }
+        if domain.state == "early" || domain.state == "established" { return .biteRingRecovery }
+        return .biteInkFaint
+    }
+
+    private var status: String {
+        if domain.sourceSelectionRequired { return "Choose source" }
+        if domain.staleSuppressed { return "Stale" }
+        switch domain.state {
+        case "established": return "Established"
+        case "early": return "Early"
+        default: return "More data"
+        }
+    }
+
+    private var detail: String {
+        if domain.sourceSelectionRequired { return "Multiple calibrated sources cannot be mixed" }
+        if domain.staleSuppressed { return "Trend hidden because the latest data is over 72 hours old" }
+        guard let basis = domain.basis else { return "No continuous source-specific baseline yet" }
+        let source = [basis.provider, basis.deviceModel].compactMap { $0 }.joined(separator: " · ")
+        guard let trend = domain.trend else {
+            return source.isEmpty ? "\(basis.daysWithData) valid days" : "\(basis.daysWithData) days · \(source)"
+        }
+        let change = trend.medianChange.formatted(.number.precision(.fractionLength(0...2)).sign(strategy: .always()))
+        let prefix = source.isEmpty ? "" : "\(source) · "
+        return "\(prefix)median \(change) \(basis.unit); direction is not clinical interpretation"
     }
 }
 

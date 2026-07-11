@@ -2,8 +2,9 @@ import { z } from "zod";
 import { eq, and } from "drizzle-orm";
 import { foodEntries, files as filesTable } from "../db/schema";
 import { defineTool } from "./types";
-import { DEFAULT_MODELS } from "../llm/router";
-import { decryptForUser } from "../encryption";
+import { DEFAULT_MODELS, type ChatMessage } from "../llm/router";
+import { decryptHealthFileObject } from "../health-file-security";
+import { assertMacroConsistency } from "../nutrition/macro-consistency";
 
 /**
  * Extract a structured food entry from free text (and optionally a photo),
@@ -49,8 +50,10 @@ const EXTRACTION_SYSTEM = `You are a precision nutrition extractor. Given a desc
 - whyItsGood: one short sentence explaining why this meal is or isn't aligned with common goals (optional)
 - portionLabel: e.g. "1 medium bowl", "2 slices", "approx. 350g" (optional)
 
-Macros must be self-consistent: kcal ≈ 4*protein + 4*carbs + 9*fat ± 15%.
+Macros must be self-consistent: kcal ≈ 4*protein + 4*carbs + 9*fat within 20% (allowing small label-rounding differences).
 Output ONLY the JSON object, no prose.`;
+
+const MAX_VISION_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export const addFoodEntryTool = defineTool({
   name: "addFoodEntry",
@@ -62,6 +65,7 @@ export const addFoodEntryTool = defineTool({
     .object({
       text: z.string().min(1).max(2000),
       photoFileId: z.string().uuid().optional(),
+      localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     })
     .strict(),
   output: Output,
@@ -76,8 +80,13 @@ export const addFoodEntryTool = defineTool({
         type: "string",
         description: "Optional file id from /v1/files for a meal photo.",
       },
+      localDate: {
+        type: "string",
+        description:
+          "Required Gregorian calendar date YYYY-MM-DD when the meal was eaten. Resolve relative dates from the client civil date in the system context.",
+      },
     },
-    required: ["text"],
+    required: ["text", "localDate"],
     additionalProperties: false,
   },
   async run(args, ctx) {
@@ -91,7 +100,7 @@ export const addFoodEntryTool = defineTool({
     // the image as a data URL after decrypting it from R2.
     let modelOverride: string | undefined;
     let visionFlag = false;
-    const messages: Array<{ role: "system" | "user"; content: string }> = [
+    const messages: ChatMessage[] = [
       { role: "system", content: EXTRACTION_SYSTEM },
     ];
 
@@ -99,31 +108,13 @@ export const addFoodEntryTool = defineTool({
       visionFlag = true;
       modelOverride = DEFAULT_MODELS.vision;
       const dataUrl = await loadPhotoAsDataUrl(ctx, args.photoFileId);
-      // Vision models on OpenAI-compatible APIs accept the multimodal
-      // content array. We bypass the strongly-typed router for that single
-      // message by encoding the JSON object as the content string — the
-      // router uses pure string content, but OpenRouter's vision endpoints
-      // also accept a JSON-serialized array under `content` for some
-      // providers. To keep it simple, we instead prepend the image as a
-      // markdown-image-style data URI block; multimodal models read this reliably.
       messages.push({
         role: "user",
         content: [
-          `Photo (data URL): ${dataUrl.slice(0, 30)}…[truncated for log]`,
-          "",
-          `User said: ${args.text}`,
-        ].join("\n"),
+          { type: "text", text: `User said: ${args.text}` },
+          { type: "image_url", image_url: { url: dataUrl, detail: "high" } },
+        ],
       });
-      // Pass the image again via a separate call below using the OpenAI SDK's
-      // multimodal content array. Since the public LLMRouter only takes
-      // string content, we extend by calling the underlying client. To stay
-      // within the router contract we forward the data URL inline; recent
-      // vision models accept a `data:` URL embedded in a markdown
-      // image. If that fails the model can still infer from the user text.
-      messages[messages.length - 1] = {
-        role: "user",
-        content: `![meal](${dataUrl})\n\nUser said: ${args.text}`,
-      };
     } else {
       // Mid tier for text-only — better number sense than the cheap tier for macros.
       modelOverride = DEFAULT_MODELS.mid;
@@ -160,7 +151,7 @@ export const addFoodEntryTool = defineTool({
 
     // Persist.
     const now = Date.now();
-    const dayStart = startOfUtcDay(now);
+    const dayStart = civilDayKey(args.localDate);
     const id = crypto.randomUUID();
     await ctx.db.insert(foodEntries).values({
       id,
@@ -238,12 +229,19 @@ function parseExtraction(raw: string): z.infer<typeof ExtractedSchema> {
         .join("; ")}`
     );
   }
+  assertMacroConsistency(check.data);
   return check.data;
 }
 
-function startOfUtcDay(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+export function civilDayKey(localDate: string): number {
+  const parsed = Date.parse(`${localDate}T00:00:00Z`);
+  if (
+    !Number.isFinite(parsed) ||
+    new Date(parsed).toISOString().slice(0, 10) !== localDate
+  ) {
+    throw new Error("invalid_client_local_date");
+  }
+  return parsed;
 }
 
 /**
@@ -265,16 +263,26 @@ async function loadPhotoAsDataUrl(
   if (!row) {
     throw new Error("photo_not_found_or_unauthorized");
   }
+  if (row.uploadState !== "stored" || !row.mimeType.startsWith("image/")) {
+    throw new Error("photo_not_ready_or_invalid_type");
+  }
   const obj = await ctx.env.FILES.get(row.r2Key);
   if (!obj) {
     throw new Error("photo_missing_in_storage");
   }
-  const cipher = new Uint8Array(await obj.arrayBuffer());
-  const plain = await decryptForUser(
-    cipher,
-    ctx.uid,
-    ctx.env.FILE_ENCRYPTION_MASTER_KEY
-  );
+  const plain = await decryptHealthFileObject({
+    object: obj,
+    uid: ctx.uid,
+    fileId: photoFileId,
+    mimeType: row.mimeType,
+    currentKey: ctx.env.FILE_ENCRYPTION_MASTER_KEY,
+    currentKeyId: ctx.env.FILE_ENCRYPTION_KEY_ID,
+    previousKey: ctx.env.FILE_ENCRYPTION_PREVIOUS_MASTER_KEY,
+    previousKeyId: ctx.env.FILE_ENCRYPTION_PREVIOUS_KEY_ID,
+  });
+  if (plain.byteLength > MAX_VISION_IMAGE_BYTES) {
+    throw new Error("photo_too_large_for_analysis");
+  }
   const b64 = bytesToBase64(plain);
   return `data:${row.mimeType};base64,${b64}`;
 }

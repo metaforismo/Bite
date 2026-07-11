@@ -90,16 +90,6 @@ struct SleepDialSheet: View {
             Spacer()
 
             HStack(spacing: 8) {
-                Button(action: { /* share */ }) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Share")
-
                 Button(action: { router.openModal(.smartAlarm) }) {
                     Image(systemName: "alarm.fill")
                         .font(.system(size: 14, weight: .bold))
@@ -108,7 +98,7 @@ struct SleepDialSheet: View {
                         .background(Color.white.opacity(0.10), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Smart alarm")
+                .accessibilityLabel("Wake alarm")
             }
         }
         .padding(.horizontal, 18)

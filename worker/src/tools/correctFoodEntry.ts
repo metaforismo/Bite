@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { artifacts, foodEntries } from "../db/schema";
 import { defineTool } from "./types";
 import { DEFAULT_MODELS } from "../llm/router";
+import { assertMacroConsistency } from "../nutrition/macro-consistency";
 
 /**
  * Re-emit a `food_cart` artifact at version+1 with corrected macros.
@@ -51,7 +52,7 @@ Output schema:
   "portionLabel": string?
 }
 
-Macros must be self-consistent: kcal ≈ 4P + 4C + 9F ± 15%. Output ONLY the JSON object.`;
+Macros must be self-consistent: kcal ≈ 4P + 4C + 9F within 20%. Output ONLY the JSON object.`;
 
 export const correctFoodEntryTool = defineTool({
   name: "correctFoodEntry",
@@ -229,5 +230,6 @@ function parseExtraction(raw: string): z.infer<typeof ExtractedSchema> {
         .join("; ")}`
     );
   }
+  assertMacroConsistency(check.data);
   return check.data;
 }

@@ -84,15 +84,19 @@ final class WorkoutLiveActivityController {
 
     /// Ends the tracked activity plus any orphans, removing them immediately.
     func end() {
+        Task { await endAndWait() }
+    }
+
+    /// Privacy-sensitive teardown used by sign-out. Returns only after every
+    /// workout Live Activity has been dismissed from Lock Screen/Dynamic Island.
+    func endAndWait() async {
         activity = nil
         lastPushedState = nil
         lastPushAt = .distantPast
 
-        Task {
-            for activity in Activity<WorkoutActivityAttributes>.activities {
-                let content = ActivityContent(state: activity.content.state, staleDate: nil)
-                await activity.end(content, dismissalPolicy: .immediate)
-            }
+        for activity in Activity<WorkoutActivityAttributes>.activities {
+            let content = ActivityContent(state: activity.content.state, staleDate: nil)
+            await activity.end(content, dismissalPolicy: .immediate)
         }
     }
 

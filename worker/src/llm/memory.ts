@@ -15,6 +15,8 @@ import type { ChatMessage } from "./router";
 import type { Env } from "../types";
 import type { DB } from "../tools/types";
 import { queryMemories, upsertMemoryEmbedding } from "./embed";
+import { hasActiveDeletion } from "../privacy/barrier";
+import { logOperationalError } from "../observability";
 
 const ProposedSchema = z.object({
   facts: z
@@ -50,6 +52,7 @@ export async function extractAndStoreMemories(args: {
   existingMemorySnippets: string[];
 }): Promise<{ inserted: number }> {
   const { uid, llm, env, db, recentTurn, existingMemorySnippets } = args;
+  if (await hasActiveDeletion(env, uid)) return { inserted: 0 };
 
   const proposedRaw = await llm.chat({
     cheap: true,
@@ -89,6 +92,7 @@ export async function extractAndStoreMemories(args: {
 
   let inserted = 0;
   for (const fact of validated.data.facts) {
+    if (await hasActiveDeletion(env, uid)) return { inserted };
     const lower = fact.text.trim().toLowerCase();
     if (existingTexts.has(lower)) continue;
 
@@ -99,7 +103,7 @@ export async function extractAndStoreMemories(args: {
       const matches = await queryMemories(uid, fact.text, 3, env);
       semanticDuplicate = matches.some((m) => m.score > 0.92);
     } catch (err) {
-      console.warn("[memory] vector dedupe failed", err);
+      logOperationalError("warn", "memory_vector_dedupe_failed", {}, err);
     }
     if (semanticDuplicate) continue;
 
@@ -120,7 +124,7 @@ export async function extractAndStoreMemories(args: {
     try {
       await upsertMemoryEmbedding(uid, id, fact.text, fact.category, env);
     } catch (err) {
-      console.warn("[memory] vector upsert failed", err);
+      logOperationalError("warn", "memory_vector_upsert_failed", {}, err);
     }
   }
   return { inserted };

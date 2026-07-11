@@ -31,9 +31,8 @@ final class DiaryViewModel {
         return savedEntries.filter { $0.text.lowercased().hasPrefix(query) }
     }
 
-    init(aiService: (any AIServiceProtocol)? = nil, date: Date = Date()) {
-        let service = aiService ?? MockAIService()
-        self.aiService = service
+    init(aiService: any AIServiceProtocol, date: Date = Date()) {
+        self.aiService = aiService
         self.selectedDate = date
         self.currentLog = DayLog(date: date)
         self.savedEntries = storage.loadSavedEntries()

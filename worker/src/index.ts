@@ -2,13 +2,27 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { AppBindings } from "./types";
 import { firebaseAuth } from "./middleware/auth";
-import { requestLogger } from "./middleware/log";
+import { privacyBarrier } from "./privacy/barrier";
+import { requestLogger, routeTemplate } from "./middleware/log";
+import { authenticatedRateLimit, cleanupExpiredRateLimits, publicIpRateLimit } from "./middleware/rate-limit";
 import healthRoute from "./routes/health";
 import usersRoute from "./routes/users";
 import chatRoute from "./routes/chat";
 import chatStreamRoute from "./routes/chat-stream";
 import filesRoute from "./routes/files";
 import v2Route from "./routes/v2";
+import healthObservationsRoute from "./routes/health-observations";
+import googleHealthSyncRoute from "./routes/google-health-sync";
+import healthTrendsRoute from "./routes/health-trends";
+import privacyRoute from "./routes/privacy";
+import { cleanupExpiredPrivacyExports, runDuePrivacyJobs } from "./privacy/runner";
+import { runGoogleHealthSyncSweep } from "./health/google-health-sync";
+import {
+  googleHealthAuthenticatedRoutes,
+  googleHealthCallbackRoutes,
+  cleanupExpiredGoogleHealthOauthAttempts,
+  retryPendingGoogleHealthRevocations,
+} from "./routes/google-health-oauth";
 
 /**
  * Bite worker entry point.
@@ -27,18 +41,22 @@ const app = new Hono<AppBindings>();
 app.use(
   "*",
   cors({
-    // Reflect the request origin. Tighten to an allowlist before going to
-    // production with a public client.
-    origin: (origin) => origin ?? "*",
-    allowHeaders: ["Authorization", "Content-Type"],
-    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    credentials: true,
+    origin: (origin, c) => {
+      const allowed = new Set(
+        c.env.ALLOWED_ORIGINS.split(",").map((value: string) => value.trim()).filter(Boolean)
+      );
+      return allowed.has(origin) ? origin : "";
+    },
+    allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    exposeHeaders: ["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"],
     maxAge: 600,
   })
 );
 
 // Request logging on every request (including unauthenticated ones).
 app.use("*", requestLogger());
+app.use("*", publicIpRateLimit());
 
 // Public root.
 app.get("/", (c) =>
@@ -47,28 +65,57 @@ app.get("/", (c) =>
     ok: true,
   })
 );
+app.route("/", googleHealthCallbackRoutes);
 
 // Authenticated API surface.
 const v1 = new Hono<AppBindings>();
 v1.use("*", firebaseAuth());
+v1.use("*", authenticatedRateLimit());
+v1.use("*", privacyBarrier());
 v1.route("/", healthRoute);
 v1.route("/", usersRoute);
 v1.route("/", chatRoute);
 v1.route("/", chatStreamRoute);
 v1.route("/", filesRoute);
 v1.route("/", v2Route);
+v1.route("/", healthObservationsRoute);
+v1.route("/", googleHealthAuthenticatedRoutes);
+v1.route("/", googleHealthSyncRoute);
+v1.route("/", healthTrendsRoute);
+v1.route("/", privacyRoute);
 app.route("/v1", v1);
 
 // Top-level error fallback so users never see a stack trace.
 app.onError((err, c) => {
-  console.error("[onError]", err);
-  return c.json({ error: "internal_error" }, 500);
+  c.set("outcomeCode", "internal_error");
+  console.error(JSON.stringify({
+    event: "unhandled_error",
+    requestId: c.get("requestId"),
+    route: routeTemplate(new URL(c.req.url).pathname),
+    errorType: err instanceof Error ? err.name : "unknown",
+  }));
+  return c.json({ error: "internal_error", requestId: c.get("requestId") }, 500);
 });
 
 app.notFound((c) => c.json({ error: "not_found" }, 404));
 
 export default {
   fetch: app.fetch,
+  scheduled(controller: ScheduledController, env: AppBindings["Bindings"], ctx: ExecutionContext) {
+    if (controller.cron === "* * * * *") {
+      ctx.waitUntil(Promise.all([
+        runGoogleHealthSyncSweep(env),
+        runDuePrivacyJobs(env),
+      ]).then(() => undefined));
+      return;
+    }
+    ctx.waitUntil(Promise.all([
+      cleanupExpiredGoogleHealthOauthAttempts(env),
+      retryPendingGoogleHealthRevocations(env),
+      cleanupExpiredPrivacyExports(env),
+      cleanupExpiredRateLimits(env),
+    ]).then(() => undefined));
+  },
 };
 
 // Re-export so tests and tools can import the constructed app directly.

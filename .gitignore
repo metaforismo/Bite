@@ -11,9 +11,11 @@ xcuserdata/
 
 # SPM
 .swiftpm/
-Package.resolved
 
 # Worker / Node
 node_modules/
 .wrangler/
 .dev.vars
+
+# Firebase per-environment app configuration
+GoogleService-Info.plist

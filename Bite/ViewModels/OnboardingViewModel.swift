@@ -50,6 +50,7 @@ final class OnboardingViewModel {
     // Body metrics (V1)
     var gender: Gender?
     var age: String = ""
+    var dateOfBirth: Date = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
     var heightCm: String = ""
     var weightKg: String = ""
     var targetWeightKg: String = ""
@@ -289,6 +290,7 @@ final class OnboardingViewModel {
         var name: String
         var gender: Gender?
         var age: String
+        var dateOfBirth: Date?
         var heightCm: String
         var weightKg: String
         var targetWeightKg: String
@@ -315,6 +317,7 @@ final class OnboardingViewModel {
             name: name,
             gender: gender,
             age: age,
+            dateOfBirth: dateOfBirth,
             heightCm: heightCm,
             weightKg: weightKg,
             targetWeightKg: targetWeightKg,
@@ -344,6 +347,7 @@ final class OnboardingViewModel {
         name = draft.name
         gender = draft.gender
         age = draft.age
+        if let restoredDate = draft.dateOfBirth { dateOfBirth = restoredDate }
         heightCm = draft.heightCm
         weightKg = draft.weightKg
         targetWeightKg = draft.targetWeightKg
@@ -381,6 +385,7 @@ final class OnboardingViewModel {
             hasCompletedOnboarding: true,
             gender: gender,
             age: Int(age),
+            dateOfBirth: dateOfBirth,
             heightCm: Self.parseDecimal(heightCm),
             weightKg: Self.parseDecimal(weightKg),
             targetWeightKg: Self.parseDecimal(targetWeightKg),
@@ -401,6 +406,7 @@ final class OnboardingViewModel {
         profile.alcoholFrequency = alcoholFrequency
         profile.supplements = Array(supplementsSet).sorted()
         profile.coachPersonality = coachPersonality
+        profile.healthEnabled = healthKitAuthorized
 
         storage.saveProfile(profile)
         storage.seedActivityStatusIfMissing(activityStatusBaseline)

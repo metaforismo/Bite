@@ -20,7 +20,12 @@ export interface ToolCallRef {
 
 export interface ChatMessage {
   role: ChatRole;
-  content: string;
+  content:
+    | string
+    | Array<
+        | { type: "text"; text: string }
+        | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } }
+      >;
   // Optional name for `tool` role messages.
   name?: string;
   // Optional tool_call_id for tool replies.

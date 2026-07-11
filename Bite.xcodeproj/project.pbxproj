@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		4432F40D2F567700007DB68E /* BiteWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4432F4012F567700007DB68E /* BiteWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F1A000012F90000100B17E00 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = F1A000032F90000100B17E00 /* FirebaseAuth */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -93,6 +94,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1A000012F90000100B17E00 /* FirebaseAuth in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -178,6 +180,7 @@
 			);
 			name = Bite;
 			packageProductDependencies = (
+				F1A000032F90000100B17E00 /* FirebaseAuth */,
 			);
 			productName = Bite;
 			productReference = 4432F33D2F5675F4007DB68E /* Bite.app */;
@@ -287,6 +290,9 @@
 			mainGroup = 4432F3342F5675F4007DB68E;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
+			packageReferences = (
+				F1A000022F90000100B17E00 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			productRefGroup = 4432F33E2F5675F4007DB68E /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -360,6 +366,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		F1A000022F90000100B17E00 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 12.15.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F1A000032F90000100B17E00 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1A000022F90000100B17E00 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXTargetDependency section */
 		4432F40B2F567700007DB68E /* PBXTargetDependency */ = {
@@ -506,6 +531,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				BITE_API_BASE_URL = "http://localhost:8787";
 				CODE_SIGN_ENTITLEMENTS = Bite/Bite.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -551,6 +577,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				BITE_API_BASE_URL = "";
 				CODE_SIGN_ENTITLEMENTS = Bite/Bite.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, like, or } from "drizzle-orm";
 import { memories } from "../db/schema";
 import { defineTool, type ToolContext } from "./types";
 import { queryMemories } from "../llm/embed";
+import { logOperationalError } from "../observability";
 
 const Memory = z.object({
   id: z.string(),
@@ -54,7 +55,7 @@ export const searchMemoriesTool = defineTool({
       hits = await queryMemories(ctx.uid, args.query, topK, ctx.env);
     } catch (err) {
       // Vectorize is allowed to soft-fail — fall back to plain text match.
-      console.warn("[searchMemories] vector query failed:", (err as Error).message);
+      logOperationalError("warn", "memory_vector_query_failed", {}, err);
       return { query: args.query, hits: await textFallback(ctx, args.query, topK) };
     }
     if (hits.length === 0) {

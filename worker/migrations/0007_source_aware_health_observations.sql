@@ -1,0 +1,42 @@
+CREATE TABLE `health_observations` (
+  `id` text PRIMARY KEY NOT NULL,
+  `firebase_uid` text NOT NULL REFERENCES `users`(`firebase_uid`),
+  `provider` text NOT NULL,
+  `source_family` text NOT NULL,
+  `source_origin_id` text NOT NULL,
+  `source_app` text NOT NULL,
+  `device_model` text,
+  `recording_method` text NOT NULL,
+  `provider_field` text NOT NULL,
+  `measurement_protocol` text NOT NULL,
+  `measurement_window_seconds` integer,
+  `physiological_context` text NOT NULL,
+  `provider_algorithm_version` text,
+  `external_id` text NOT NULL,
+  `revision` integer NOT NULL,
+  `metric` text NOT NULL,
+  `statistic` text NOT NULL,
+  `value` real,
+  `unit` text NOT NULL,
+  `granularity` text NOT NULL,
+  `physical_start_at` integer NOT NULL,
+  `physical_end_at` integer NOT NULL,
+  `time_zone_start_id` text,
+  `time_zone_end_id` text,
+  `local_offset_start_minutes` integer NOT NULL,
+  `local_offset_end_minutes` integer NOT NULL,
+  `civil_date` text NOT NULL,
+  `captured_at` integer NOT NULL,
+  `synced_at` integer,
+  `ingested_at` integer NOT NULL,
+  `sample_count` integer,
+  `expected_sample_count` integer,
+  `missing_reason` text,
+  `deleted` integer DEFAULT false NOT NULL,
+  `quality_flags_json` text DEFAULT '[]' NOT NULL,
+  `payload_digest` text NOT NULL
+);
+CREATE UNIQUE INDEX `health_observation_revision_unique` ON `health_observations`
+  (`firebase_uid`, `provider`, `external_id`, `provider_field`, `revision`);
+CREATE INDEX `health_observation_metric_time_idx` ON `health_observations`
+  (`firebase_uid`, `metric`, `physical_start_at`);

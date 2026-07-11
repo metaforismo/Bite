@@ -9,6 +9,11 @@ final class BiologicalAgeSnapshot {
     var biologicalAge: Double
     var confidence: Double          // 0...1
     var breakdownJSON: Data         // JSON-encoded BioAgeBreakdown
+    var modelId: String = "legacy-heuristic-v0"
+    var modelVersion: Int = 0
+    var sourceLabReportId: String?
+    var sourceTakenAt: Date?
+    var inputDigest: String?
 
     init(
         id: UUID = UUID(),
@@ -16,7 +21,12 @@ final class BiologicalAgeSnapshot {
         chronologicalAge: Int,
         biologicalAge: Double,
         confidence: Double,
-        breakdown: BioAgeBreakdown
+        breakdown: BioAgeBreakdown,
+        modelId: String = "legacy-heuristic-v0",
+        modelVersion: Int = 0,
+        sourceLabReportId: String? = nil,
+        sourceTakenAt: Date? = nil,
+        inputDigest: String? = nil
     ) {
         self.id = id
         self.computedAt = computedAt
@@ -24,6 +34,11 @@ final class BiologicalAgeSnapshot {
         self.biologicalAge = biologicalAge
         self.confidence = confidence
         self.breakdownJSON = (try? JSONEncoder().encode(breakdown)) ?? Data()
+        self.modelId = modelId
+        self.modelVersion = modelVersion
+        self.sourceLabReportId = sourceLabReportId
+        self.sourceTakenAt = sourceTakenAt
+        self.inputDigest = inputDigest
     }
 
     var breakdown: BioAgeBreakdown {

@@ -32,7 +32,7 @@ struct LifestyleInputsView: View {
             iconImageName: "Lifestyle",
             iconColor: .bitePurple,
             title: "Lifestyle inputs",
-            subtitle: "These help Bite estimate your biological age and shape recovery insights. Skip anything you'd rather not share.",
+            subtitle: "These help Bite personalize general wellness and recovery context. They are not used to calculate clinical Phenotypic Age. Skip anything you'd rather not share.",
             secondaryActionTitle: "Skip",
             secondaryAction: onContinue
         ) {

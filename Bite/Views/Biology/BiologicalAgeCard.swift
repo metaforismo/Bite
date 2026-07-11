@@ -1,17 +1,18 @@
 import SwiftUI
 import SwiftData
 
-/// Top-of-Biology card showing biological age + delta to chronological age + a
-/// 0–100% confidence dial. Reads the most recent `BiologicalAgeSnapshot`
-/// (worker-generated, cached locally). Empty state nudges the user to upload
-/// labs since lab biomarkers materially improve confidence.
+/// Published clinical Phenotypic Age. Legacy heuristic snapshots are ignored.
 struct BiologicalAgeCard: View {
     @Query(sort: [SortDescriptor(\BiologicalAgeSnapshot.computedAt, order: .reverse)])
     private var snapshots: [BiologicalAgeSnapshot]
 
     let onRefresh: () -> Void
 
-    private var latest: BiologicalAgeSnapshot? { snapshots.first }
+    private var latest: BiologicalAgeSnapshot? {
+        snapshots.first {
+            $0.modelId == "levine-clinical-phenoage" && $0.modelVersion == 1
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -20,7 +21,7 @@ struct BiologicalAgeCard: View {
                 HStack(alignment: .center, spacing: 18) {
                     bigNumeral(latest)
                     Spacer()
-                    ConfidenceRing(confidence: latest.confidence)
+                    InputCoverageRing()
                         .frame(width: 82, height: 82)
                 }
                 deltaLine(latest)
@@ -43,7 +44,7 @@ struct BiologicalAgeCard: View {
             Image(systemName: "person.crop.circle.badge.clock")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.biteRedSoft)
-            Text("BIOLOGICAL AGE")
+            Text("PHENOTYPIC AGE")
                 .font(.system(size: 12, weight: .bold))
                 .tracking(0.6)
                 .foregroundStyle(.biteInkMuted)
@@ -61,7 +62,7 @@ struct BiologicalAgeCard: View {
 
     private func bigNumeral(_ s: BiologicalAgeSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Biological age")
+            Text("Phenotypic age")
                 .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(.biteInkFaint)
                 .textCase(.uppercase)
@@ -100,35 +101,28 @@ struct BiologicalAgeCard: View {
             Text("Estimate not ready")
                 .font(.system(size: 17, weight: .heavy))
                 .foregroundStyle(.biteInk)
-            Text("Bite needs at least a week of sleep + activity data and one lab report to give you a confident biological-age estimate.")
+            Text("Requires your age and all nine Levine PhenoAge biomarkers from the same lab report. Wearable data is not substituted for missing bloodwork.")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.biteInkMuted)
         }
     }
 
-    private func confidenceLabel(_ c: Double) -> String {
-        if c >= 0.8 { return "High-quality estimate with minor gaps" }
-        if c >= 0.5 { return "Good estimate, more lab data improves accuracy" }
-        return "Low-confidence estimate"
-    }
 }
 
-private struct ConfidenceRing: View {
-    let confidence: Double
-
+private struct InputCoverageRing: View {
     var body: some View {
         ZStack {
             Circle()
                 .stroke(Color.black.opacity(0.06), lineWidth: 8)
             Circle()
-                .trim(from: 0, to: min(1, max(0, confidence)))
+                .trim(from: 0, to: 1)
                 .stroke(Color.biteRingRecovery, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
-                Text("\(Int(confidence * 100))%")
+                Text("9/9")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(.biteInk)
-                Text("conf.")
+                Text("inputs")
                     .font(.system(size: 9.5, weight: .heavy))
                     .foregroundStyle(.biteInkFaint)
             }

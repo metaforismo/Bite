@@ -2,6 +2,7 @@ import { z } from "zod";
 import { memories } from "../db/schema";
 import { defineTool } from "./types";
 import { upsertMemoryEmbedding } from "../llm/embed";
+import { logOperationalError } from "../observability";
 
 const MEMORY_CATEGORIES = [
   "Goals",
@@ -66,10 +67,7 @@ export const addMemoryTool = defineTool({
     try {
       await upsertMemoryEmbedding(ctx.uid, id, args.text, args.category, ctx.env);
     } catch (err) {
-      console.warn(
-        "[addMemory] embedding upsert failed:",
-        (err as Error).message
-      );
+      logOperationalError("warn", "memory_embedding_upsert_failed", {}, err);
     }
     return { id, category: args.category, text: args.text, createdAt: now };
   },

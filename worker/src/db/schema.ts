@@ -1,4 +1,5 @@
-import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 
 /**
  * Bite D1 schema.
@@ -27,6 +28,157 @@ export const users = sqliteTable("users", {
   profileJSON: text("profile_json"),
   profileUpdatedAt: integer("profile_updated_at", { mode: "number" }),
 });
+
+// ---------------------------------------------------------------------------
+// health_observations — immutable, source-attributed Apple/Google facts
+// ---------------------------------------------------------------------------
+export const healthObservations = sqliteTable("health_observations", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  provider: text("provider").notNull(),
+  sourceFamily: text("source_family").notNull(),
+  sourceOriginId: text("source_origin_id").notNull(),
+  sourceApp: text("source_app").notNull(),
+  deviceModel: text("device_model"),
+  recordingMethod: text("recording_method").notNull(),
+  providerField: text("provider_field").notNull(),
+  measurementProtocol: text("measurement_protocol").notNull(),
+  measurementWindowSeconds: integer("measurement_window_seconds"),
+  physiologicalContext: text("physiological_context").notNull(),
+  providerAlgorithmVersion: text("provider_algorithm_version"),
+  externalId: text("external_id").notNull(),
+  revision: integer("revision").notNull(),
+  metric: text("metric").notNull(),
+  statistic: text("statistic").notNull(),
+  value: real("value"),
+  unit: text("unit").notNull(),
+  granularity: text("granularity").notNull(),
+  physicalStartAt: integer("physical_start_at", { mode: "number" }).notNull(),
+  physicalEndAt: integer("physical_end_at", { mode: "number" }).notNull(),
+  // Present for session children such as sleep stages. Reconciliation uses
+  // the parent session boundary so a crossing-window session is atomic.
+  providerSessionEndAt: integer("provider_session_end_at", { mode: "number" }),
+  timeZoneStartId: text("time_zone_start_id"),
+  timeZoneEndId: text("time_zone_end_id"),
+  localOffsetStartMinutes: integer("local_offset_start_minutes").notNull(),
+  localOffsetEndMinutes: integer("local_offset_end_minutes").notNull(),
+  civilDate: text("civil_date").notNull(),
+  capturedAt: integer("captured_at", { mode: "number" }).notNull(),
+  syncedAt: integer("synced_at", { mode: "number" }),
+  ingestedAt: integer("ingested_at", { mode: "number" }).notNull(),
+  sampleCount: integer("sample_count"),
+  expectedSampleCount: integer("expected_sample_count"),
+  missingReason: text("missing_reason"),
+  deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+  qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"),
+  payloadDigest: text("payload_digest").notNull(),
+}, (table) => [
+  uniqueIndex("health_observation_revision_unique").on(
+    table.firebaseUid, table.provider, table.externalId, table.providerField, table.revision
+  ),
+  index("health_observation_metric_time_idx").on(
+    table.firebaseUid, table.metric, table.physicalStartAt
+  ),
+]);
+
+// Daily provider facts whose official contract contains a user civil Date but
+// no physical instant or UTC offset. Keeping them separate prevents fabricated
+// midnight timestamps and makes temporal semantics explicit.
+export const healthCivilObservations = sqliteTable("health_civil_observations", {
+  id: text("id").primaryKey(), firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  provider: text("provider").notNull(), sourceFamily: text("source_family").notNull(),
+  sourceOriginId: text("source_origin_id").notNull(), sourceApp: text("source_app").notNull(),
+  deviceModel: text("device_model"), recordingMethod: text("recording_method").notNull(),
+  providerField: text("provider_field").notNull(), measurementProtocol: text("measurement_protocol").notNull(),
+  physiologicalContext: text("physiological_context").notNull(), providerAlgorithmVersion: text("provider_algorithm_version"),
+  externalId: text("external_id").notNull(), revision: integer("revision").notNull(), metric: text("metric").notNull(),
+  statistic: text("statistic").notNull(), value: real("value"), unit: text("unit").notNull(), civilDate: text("civil_date").notNull(),
+  syncedAt: integer("synced_at", { mode: "number" }).notNull(), ingestedAt: integer("ingested_at", { mode: "number" }).notNull(),
+  missingReason: text("missing_reason"), deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+  qualityFlagsJSON: text("quality_flags_json").notNull().default("[]"), payloadDigest: text("payload_digest").notNull(),
+}, (table) => [
+  uniqueIndex("health_civil_observation_revision_unique").on(table.firebaseUid, table.provider, table.externalId, table.providerField, table.revision),
+  index("health_civil_observation_metric_date_idx").on(table.firebaseUid, table.metric, table.civilDate),
+]);
+
+// ---------------------------------------------------------------------------
+// Google Health OAuth — one-time authorization attempts + encrypted connection
+// ---------------------------------------------------------------------------
+export const googleHealthOauthAttempts = sqliteTable("google_health_oauth_attempts", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  stateHash: text("state_hash").notNull().unique(),
+  encryptedCodeVerifier: text("encrypted_code_verifier").notNull(),
+  requestedScopesJSON: text("requested_scopes_json").notNull(),
+  status: text("status").notNull(),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "number" }).notNull(),
+  claimedAt: integer("claimed_at", { mode: "number" }),
+  completedAt: integer("completed_at", { mode: "number" }),
+  errorCode: text("error_code"),
+}, (table) => [
+  index("google_health_oauth_attempt_uid_status_idx").on(table.firebaseUid, table.status),
+  index("google_health_oauth_attempt_expiry_idx").on(table.expiresAt),
+  uniqueIndex("google_health_oauth_one_pending_per_user_idx")
+    .on(table.firebaseUid)
+    .where(sql`${table.status} = 'pending'`),
+]);
+
+export const googleHealthConnections = sqliteTable("google_health_connections", {
+  firebaseUid: text("firebase_uid").primaryKey().references(() => users.firebaseUid),
+  healthUserId: text("health_user_id").notNull().unique(),
+  encryptedAccessToken: text("encrypted_access_token").notNull(),
+  encryptedRefreshToken: text("encrypted_refresh_token").notNull(),
+  accessTokenExpiresAt: integer("access_token_expires_at", { mode: "number" }).notNull(),
+  grantedScopesJSON: text("granted_scopes_json").notNull(),
+  status: text("status").notNull(),
+  tokenVersion: integer("token_version").notNull().default(1),
+  connectedAt: integer("connected_at", { mode: "number" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  lastRefreshAt: integer("last_refresh_at", { mode: "number" }),
+  lastSyncAt: integer("last_sync_at", { mode: "number" }),
+  errorCode: text("error_code"),
+  revocationRequestedAt: integer("revocation_requested_at", { mode: "number" }),
+});
+
+// Durable, resumable fixed-window scans of Google Health v4 raw data. A page
+// token is only valid for the exact same query, so the window bounds remain
+// pinned until the final page has been persisted and reconciled.
+export const googleHealthSyncCheckpoints = sqliteTable("google_health_sync_checkpoints", {
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  dataType: text("data_type").notNull(),
+  highWatermarkAt: integer("high_watermark_at", { mode: "number" }),
+  scanId: text("scan_id"),
+  windowStartAt: integer("window_start_at", { mode: "number" }),
+  windowEndAt: integer("window_end_at", { mode: "number" }),
+  pageToken: text("page_token"),
+  status: text("status").notNull().default("idle"),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "number" }),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  nextAttemptAt: integer("next_attempt_at", { mode: "number" }),
+  nextPollAt: integer("next_poll_at", { mode: "number" }),
+  lastSuccessAt: integer("last_success_at", { mode: "number" }),
+  lastErrorCode: text("last_error_code"),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.firebaseUid, table.dataType] }),
+  index("google_health_sync_due_idx").on(table.status, table.nextAttemptAt, table.nextPollAt),
+  index("google_health_sync_lease_idx").on(table.leaseExpiresAt),
+]);
+
+// Membership accumulated across every page in a fixed-window scan. It is
+// deleted only after the final-page absence reconciliation has completed.
+export const googleHealthSyncSeen = sqliteTable("google_health_sync_seen", {
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  dataType: text("data_type").notNull(),
+  scanId: text("scan_id").notNull(),
+  externalId: text("external_id").notNull(),
+  providerField: text("provider_field").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.firebaseUid, table.dataType, table.scanId, table.externalId, table.providerField] }),
+  index("google_health_sync_seen_scan_idx").on(table.firebaseUid, table.dataType, table.scanId),
+]);
 
 // ---------------------------------------------------------------------------
 // threads
@@ -131,6 +283,8 @@ export const labReports = sqliteTable("lab_reports", {
   fileId: text("file_id"),
   title: text("title").notNull(),
   takenAt: integer("taken_at", { mode: "number" }).notNull(),
+  specimenDateKnown: integer("specimen_date_known", { mode: "boolean" }).notNull().default(false),
+  specimenDateEvidence: text("specimen_date_evidence"),
   sourceUrl: text("source_url"),
   confidence: real("confidence"),
   // Pipeline status: 'pending' | 'extracting' | 'parsing' | 'ready' | 'failed'
@@ -199,6 +353,17 @@ export const files = sqliteTable("files", {
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
   uploadedAt: integer("uploaded_at", { mode: "number" }).notNull(),
+  // pending -> uploading -> stored. Legacy rows migrate to stored so an old
+  // object can never be overwritten through the upload proxy.
+  uploadState: text("upload_state").notNull().default("stored"),
+  uploadStartedAt: integer("upload_started_at", { mode: "number" }),
+  uploadClaimToken: text("upload_claim_token"),
+  // idle -> analyzing -> ready | failed. The claim token fences stale workers
+  // so a retry cannot create duplicate reports or overwrite newer state.
+  analysisState: text("analysis_state").notNull().default("idle"),
+  analysisStartedAt: integer("analysis_started_at", { mode: "number" }),
+  analysisClaimToken: text("analysis_claim_token"),
+  analysisLabReportId: text("analysis_lab_report_id"),
 });
 
 // ---------------------------------------------------------------------------
@@ -325,6 +490,10 @@ export const bioAgeSnapshots = sqliteTable("bio_age_snapshots", {
   biologicalAge: real("biological_age").notNull(),
   confidence: real("confidence").notNull(),
   breakdownJSON: text("breakdown_json").notNull(),
+  modelId: text("model_id").notNull().default("legacy-heuristic-v0"),
+  modelVersion: integer("model_version").notNull().default(0),
+  sourceLabReportId: text("source_lab_report_id"),
+  inputDigest: text("input_digest"),
 });
 
 // ---------------------------------------------------------------------------
@@ -388,9 +557,98 @@ export const requestLog = sqliteTable("request_log", {
   createdAt: integer("created_at", { mode: "number" }).notNull(),
 });
 
+// Durable fixed-window counters. subjectDigest is an HMAC pseudonym; the raw
+// Firebase UID or client IP never enters this operational table.
+export const abuseRateLimits = sqliteTable("abuse_rate_limits", {
+  namespace: text("namespace").notNull(),
+  subjectDigest: text("subject_digest").notNull(),
+  windowStart: integer("window_start", { mode: "number" }).notNull(),
+  requestCount: integer("request_count").notNull(),
+  expiresAt: integer("expires_at", { mode: "number" }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.namespace, table.subjectDigest, table.windowStart] }),
+  index("abuse_rate_limits_expiry_idx").on(table.expiresAt),
+]);
+
+// ---------------------------------------------------------------------------
+// privacy jobs + archive manifest entries
+// ---------------------------------------------------------------------------
+export const privacyJobs = sqliteTable("privacy_jobs", {
+  id: text("id").primaryKey(),
+  // No FK: a deletion receipt remains retryable after the users row is gone.
+  firebaseUid: text("firebase_uid"),
+  subjectDigest: text("subject_digest").notNull(),
+  kind: text("kind").notNull(),
+  status: text("status").notNull(),
+  stage: text("stage").notNull(),
+  idempotencyKeyHash: text("idempotency_key_hash").notNull(),
+  cursorJSON: text("cursor_json"),
+  resultJSON: text("result_json"),
+  archiveManifestR2Key: text("archive_manifest_r2_key"),
+  archiveExpiresAt: integer("archive_expires_at", { mode: "number" }),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  requestedAt: integer("requested_at", { mode: "number" }).notNull(),
+  startedAt: integer("started_at", { mode: "number" }),
+  heartbeatAt: integer("heartbeat_at", { mode: "number" }),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "number" }),
+  nextAttemptAt: integer("next_attempt_at", { mode: "number" }),
+  emptySweepCount: integer("empty_sweep_count").notNull().default(0),
+  completedAt: integer("completed_at", { mode: "number" }),
+  errorCode: text("error_code"),
+}, (table) => [
+  uniqueIndex("privacy_job_idempotency_unique_idx").on(
+    table.subjectDigest, table.kind, table.idempotencyKeyHash
+  ),
+  index("privacy_job_dispatch_idx").on(
+    table.status, table.nextAttemptAt, table.leaseExpiresAt, table.requestedAt
+  ),
+  index("privacy_job_owner_idx").on(table.firebaseUid, table.requestedAt),
+  uniqueIndex("privacy_one_active_deletion_idx")
+    .on(table.firebaseUid)
+    .where(sql`${table.kind} = 'deletion' AND ${table.status} IN ('queued', 'running', 'retry')`),
+]);
+
+export const privacyArchiveEntries = sqliteTable("privacy_archive_entries", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => privacyJobs.id),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  kind: text("kind").notNull(),
+  logicalName: text("logical_name").notNull(),
+  sourceRef: text("source_ref"),
+  r2Key: text("r2_key").notNull(),
+  sha256: text("sha256").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  rowCount: integer("row_count"),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+}, (table) => [
+  uniqueIndex("privacy_archive_entry_name_unique_idx").on(table.jobId, table.logicalName),
+  index("privacy_archive_entry_owner_idx").on(table.firebaseUid, table.jobId),
+]);
+
+// Relational ownership ledger for records stored in external vector indexes.
+export const vectorIndexRecords = sqliteTable("vector_index_records", {
+  id: text("id").primaryKey(),
+  firebaseUid: text("firebase_uid").notNull().references(() => users.firebaseUid),
+  vectorId: text("vector_id").notNull().unique(),
+  namespace: text("namespace").notNull(),
+  sourceTable: text("source_table").notNull(),
+  sourceId: text("source_id").notNull(),
+  createdAt: integer("created_at", { mode: "number" }).notNull(),
+}, (table) => [
+  index("vector_index_record_owner_idx").on(table.firebaseUid, table.namespace),
+  uniqueIndex("vector_index_record_source_unique_idx").on(
+    table.firebaseUid, table.namespace, table.sourceTable, table.sourceId
+  ),
+]);
+
 // Type exports for application use.
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+export type HealthObservation = typeof healthObservations.$inferSelect;
+export type NewHealthObservation = typeof healthObservations.$inferInsert;
+export type GoogleHealthOauthAttempt = typeof googleHealthOauthAttempts.$inferSelect;
+export type GoogleHealthConnection = typeof googleHealthConnections.$inferSelect;
 export type Thread = typeof threads.$inferSelect;
 export type NewThread = typeof threads.$inferInsert;
 export type Message = typeof messages.$inferSelect;
@@ -406,6 +664,12 @@ export type Schedule = typeof schedules.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
 export type ToolCall = typeof toolCalls.$inferSelect;
 export type RequestLog = typeof requestLog.$inferSelect;
+export type PrivacyJob = typeof privacyJobs.$inferSelect;
+export type NewPrivacyJob = typeof privacyJobs.$inferInsert;
+export type PrivacyArchiveEntry = typeof privacyArchiveEntries.$inferSelect;
+export type NewPrivacyArchiveEntry = typeof privacyArchiveEntries.$inferInsert;
+export type VectorIndexRecord = typeof vectorIndexRecords.$inferSelect;
+export type NewVectorIndexRecord = typeof vectorIndexRecords.$inferInsert;
 export type FoodEntry = typeof foodEntries.$inferSelect;
 export type NewFoodEntry = typeof foodEntries.$inferInsert;
 export type Drink = typeof drinks.$inferSelect;
@@ -428,6 +692,12 @@ export type NewJournalTag = typeof journalTags.$inferInsert;
 //   drizzle(env.DB, { schema });
 export const tables = {
   users,
+  healthObservations,
+  healthCivilObservations,
+  googleHealthOauthAttempts,
+  googleHealthConnections,
+  googleHealthSyncCheckpoints,
+  googleHealthSyncSeen,
   threads,
   messages,
   artifacts,
@@ -441,6 +711,7 @@ export const tables = {
   files,
   toolCalls,
   requestLog,
+  abuseRateLimits,
   foodEntries,
   drinks,
   activityStatus,
@@ -449,6 +720,10 @@ export const tables = {
   strengthSets,
   bioAgeSnapshots,
   journalTags,
+  weightEntries,
+  privacyJobs,
+  privacyArchiveEntries,
+  vectorIndexRecords,
 };
 
 // Allowed message roles. Kept here so application code can reference them

@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 
 /// Opened from the Sleep ring on Today. Shows last night's sleep, the
-/// configured Smart Alarm (if any), and a CTA to open the Smart Alarm sheet.
+/// configured wake alarm (if any), and a CTA to open the wake-alarm sheet.
 struct SleepDetailView: View {
     @Bindable var router: BiteRouter
 
@@ -10,6 +10,7 @@ struct SleepDetailView: View {
     private var alarms: [SDSmartAlarm]
 
     let lastNightSleepHours: Double?
+    let sleepTargetHours: Double
 
     @State private var bedtime: Date?
     @State private var wakeTime: Date?
@@ -30,7 +31,7 @@ struct SleepDetailView: View {
                     VStack(spacing: 16) {
                         sleepHero
                         sleepStats
-                        recoveryNote
+                        durationNote
                         smartAlarmRow
                         Spacer(minLength: 12)
                     }
@@ -77,7 +78,7 @@ struct SleepDetailView: View {
                     .background(Color.white.opacity(0.12), in: Circle())
             }
 
-            SleepScoreHero(score: sleepScore, label: qualityLabel)
+            SleepScoreHero(score: sleepScore, label: "of \(targetLabel) target")
 
             HStack(spacing: 10) {
                 SleepHeroChip(title: "Time asleep", value: lastNightSleepHours.map { String(format: "%.1f h", $0) } ?? "No data")
@@ -94,14 +95,14 @@ struct SleepDetailView: View {
         HStack(spacing: 10) {
             SleepMetricTile(title: "Efficiency", value: "—", delta: "Not measured", tint: .biteRingSleep)
             SleepMetricTile(title: "Consistency", value: "—", delta: "Not measured", tint: .biteHydration)
-            SleepMetricTile(title: "Recovery", value: recoveryImpactLabel, delta: qualityLabel, tint: .biteRingRecovery)
+            SleepMetricTile(title: "Duration", value: qualityLabel, delta: "Based on \(targetLabel) target", tint: .biteRingRecovery)
         }
     }
 
-    private var recoveryNote: some View {
+    private var durationNote: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("RECOVERY NOTE")
+                Text("SLEEP DURATION NOTE")
                     .font(.system(size: 11, weight: .heavy))
                     .tracking(0.7)
                     .foregroundStyle(.white.opacity(0.54))
@@ -110,7 +111,7 @@ struct SleepDetailView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white.opacity(0.7))
             }
-            Text(recoveryNoteText)
+            Text(durationNoteText)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.86))
                 .fixedSize(horizontal: false, vertical: true)
@@ -138,7 +139,7 @@ struct SleepDetailView: View {
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(Color.white.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Smart alarm")
+                    Text("Wake alarm")
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundStyle(.white)
                     Text(smartAlarmSubtitle)
@@ -157,54 +158,30 @@ struct SleepDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private var sleepScore: Int {
-        guard let h = lastNightSleepHours else { return 0 }
-        return Int(min(100, max(35, (h / 8.0) * 100)).rounded())
+    private var assessment: SleepDurationAssessment {
+        SleepDurationAssessment(hours: lastNightSleepHours, targetHours: sleepTargetHours)
     }
 
-    private var qualityLabel: String {
-        guard let h = lastNightSleepHours else { return "No data" }
-        if h >= 7.5 { return "Optimal" }
-        if h >= 6.5 { return "Good" }
-        return "Catch up"
-    }
+    private var targetLabel: String { assessment.targetLabel }
 
-    private var sleepDebtLabel: String {
-        guard let h = lastNightSleepHours else { return "—" }
-        let debt = max(0, 8.0 - h)
-        return debt == 0 ? "0 min" : "\(Int(debt * 60)) min"
-    }
+    private var sleepScore: Int? { assessment.completionPercent }
 
-    private var recoveryImpactLabel: String {
-        guard let h = lastNightSleepHours else { return "—" }
-        if h >= 7.5 { return "High" }
-        if h >= 6.5 { return "Med" }
-        return "Low"
-    }
+    private var qualityLabel: String { assessment.durationLabel }
 
-    private var recoveryNoteText: String {
-        guard let h = lastNightSleepHours else {
-            return "Connect Apple Health or a wearable so Bite can connect sleep duration, HRV, resting heart rate, and training readiness."
-        }
-        if h >= 7.5 {
-            return "Strong sleep base. Bite can keep normal training pressure today unless HRV or resting heart rate says otherwise."
-        }
-        if h >= 6.5 {
-            return "Reasonable night, but keep high-intensity work honest. A short walk and earlier caffeine cutoff can help tonight."
-        }
-        return "Recovery is constrained. Bias toward easy movement, hydration, and an earlier wind-down instead of chasing volume."
-    }
+    private var sleepDebtLabel: String { assessment.debtLabel }
+
+    private var durationNoteText: String { assessment.note }
 
     private var smartAlarmSubtitle: String {
         if let alarm = alarms.first {
-            return "\(alarm.formattedWakeTime) • \(alarm.windowMinutes) min window • \(alarm.hapticIntensity.displayName)"
+            return "Scheduled for \(alarm.formattedWakeTime)"
         }
-        return "Wake during light sleep"
+        return "Schedule one notification at your wake time"
     }
 }
 
 private struct SleepScoreHero: View {
-    let score: Int
+    let score: Int?
     let label: String
 
     var body: some View {
@@ -213,7 +190,7 @@ private struct SleepScoreHero: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 16)
                 .frame(width: 156, height: 156)
             Circle()
-                .trim(from: 0, to: CGFloat(score) / 100)
+                .trim(from: 0, to: CGFloat(score ?? 0) / 100)
                 .stroke(
                     AngularGradient(colors: [.biteRingSleep, .biteHydration, .biteRingSleep], center: .center),
                     style: StrokeStyle(lineWidth: 16, lineCap: .round)
@@ -221,7 +198,7 @@ private struct SleepScoreHero: View {
                 .rotationEffect(.degrees(-90))
                 .frame(width: 156, height: 156)
             VStack(spacing: 4) {
-                Text("\(score)%")
+                Text(score.map { "\($0)%" } ?? "—")
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()

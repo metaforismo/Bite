@@ -6,6 +6,11 @@ final class PhotoStorageService {
 
     private let photosDirectory: URL
 
+    /// Read-only access for complete privacy archives. Callers must enumerate
+    /// the directory rather than assuming every photo is still referenced by a
+    /// food row (for example, after an interrupted delete).
+    var archiveDirectoryURL: URL { photosDirectory }
+
     private init() {
         let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         photosDirectory = documentsPath.appendingPathComponent("FoodPhotos", isDirectory: true)
@@ -51,5 +56,12 @@ final class PhotoStorageService {
     func deletePhoto(named filename: String) {
         let fileURL = photosDirectory.appendingPathComponent(filename)
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    func deleteAllPhotos() throws {
+        if FileManager.default.fileExists(atPath: photosDirectory.path) {
+            try FileManager.default.removeItem(at: photosDirectory)
+        }
+        try FileManager.default.createDirectory(at: photosDirectory, withIntermediateDirectories: true)
     }
 }

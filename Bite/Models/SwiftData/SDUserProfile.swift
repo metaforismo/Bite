@@ -15,6 +15,7 @@ final class SDUserProfile {
 
     var genderRaw: String?
     var age: Int?
+    var dateOfBirth: Date?
     var heightCm: Double?
     var weightKg: Double?
     var targetWeightKg: Double?
@@ -73,6 +74,7 @@ final class SDUserProfile {
         self.hasCompletedOnboarding = profile.hasCompletedOnboarding
         self.genderRaw = profile.gender?.rawValue
         self.age = profile.age
+        self.dateOfBirth = profile.dateOfBirth
         self.heightCm = profile.heightCm
         self.weightKg = profile.weightKg
         self.targetWeightKg = profile.targetWeightKg
@@ -125,6 +127,7 @@ final class SDUserProfile {
             hasCompletedOnboarding: hasCompletedOnboarding,
             gender: genderRaw.flatMap(Gender.init(rawValue:)),
             age: age,
+            dateOfBirth: dateOfBirth,
             heightCm: heightCm,
             weightKg: weightKg,
             targetWeightKg: targetWeightKg,
@@ -180,6 +183,7 @@ final class SDUserProfile {
         self.hasCompletedOnboarding = profile.hasCompletedOnboarding
         self.genderRaw = profile.gender?.rawValue
         self.age = profile.age
+        self.dateOfBirth = profile.dateOfBirth
         self.heightCm = profile.heightCm
         self.weightKg = profile.weightKg
         self.targetWeightKg = profile.targetWeightKg
